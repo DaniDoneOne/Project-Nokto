@@ -1,0 +1,3 @@
+import { defineConfig } from "vite";
+
+export default defineConfig({ build: { outDir: "dist/renderer", emptyOutDir: true, chunkSizeWarningLimit: 1500 } });

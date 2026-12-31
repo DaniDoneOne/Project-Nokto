@@ -1,0 +1,40 @@
+name: Build Windows app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run dist
+      # Drive the packaged app itself, so a broken build never becomes a release.
+      - run: node test/smoke.mjs release/win-unpacked/NOKTO.exe
+        env:
+          VERBOSE: "1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: release/shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: release/NOKTO-Setup-*.exe
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: gh release create ${{ github.ref_name }} (Get-Item release/NOKTO-Setup-*.exe) --title "NOKTO ${{ github.ref_name }}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

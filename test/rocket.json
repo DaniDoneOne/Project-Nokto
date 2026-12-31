@@ -1,0 +1,15 @@
+{"title":"Moon rocket","note":"A moon rocket burns most of its fuel in the first few minutes.","parts":[
+{"name":"First stage","shape":"cylinder","size":[0.34,0.34,1.5],"at":[0,-0.95,0]},
+{"name":"Second stage","shape":"cylinder","size":[0.34,0.34,0.8],"at":[0,0.25,0]},
+{"name":"Stage ring","shape":"cylinder","size":[0.36,0.36,0.1],"at":[0,-0.17,0],"tone":1},
+{"name":"Adapter","shape":"lathe","points":[[0.34,0.65],[0.33,0.75],[0.22,1.0],[0.22,1.35]]},
+{"name":"Capsule","shape":"lathe","points":[[0.22,1.35],[0.2,1.45],[0.06,1.75],[0,1.78]],"tone":2},
+{"name":"Escape tower","shape":"cylinder","size":[0.015,0.03,0.5],"at":[0,2,0],"tone":1},
+{"name":"Fins","shape":"extrude","size":[0.04],"points":[[0.3,-1.7],[0.72,-1.85],[0.72,-1.6],[0.3,-1.1]],"ring":4,"tone":1},
+{"name":"Engines","shape":"lathe","points":[[0.13,-2.0],[0.09,-1.85],[0.04,-1.7]],"at":[0.19,0,0],"ring":5,"tone":1},
+{"name":"Boosters","shape":"cylinder","size":[0.12,0.12,1.2],"at":[0.46,-1.1,0],"ring":2},
+{"name":"Booster noses","shape":"cone","size":[0,0.12,0.24],"at":[0.46,-0.38,0],"ring":2,"tone":2},
+{"name":"Windows","shape":"ellipsoid","size":[0.04,0.05,0.02],"at":[0,1.15,0.22],"ring":6,"tone":2},
+{"name":"Fuel lines","shape":"tube","size":[0.02],"points":[[0.36,-1.6,0.1],[0.38,-0.6,0.12],[0.36,0.5,0.1]],"mirror":"x","tone":1},
+{"name":"Launch pad","shape":"torus","size":[0.8,0.03],"at":[0,-2.05,0],"turn":[90,0,0],"tone":1}
+]}
