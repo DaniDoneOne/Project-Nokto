@@ -60,6 +60,15 @@ function harden(window: BrowserWindow) {
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event) => { if (!event.url.startsWith(`${ORIGIN}/`)) event.preventDefault(); });
+  // A window that ran out of memory comes back by itself, but not again and again.
+  let crashed = 0;
+  window.webContents.on("render-process-gone", (_event, { reason }) => {
+    if (reason === "clean-exit" || Date.now() - crashed < 60000) return;
+    crashed = Date.now();
+    console.warn("A window stopped -", reason);
+    local.stop();
+    setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); }, 300);
+  });
 }
 
 const command = (window: BrowserWindow | null, type: string, text?: string) => window?.webContents.send("command", { type, text });
@@ -186,7 +195,7 @@ function applySettings() {
     });
   }
   if (!wanted) hideCompanion();
-  if (brain === "gemini") local.stop(); else void local.start();
+  if (brain === "gemini") local.stop(); else if (brain === "local") void local.start();
 }
 
 /** The screen that NOKTO looked at last. */

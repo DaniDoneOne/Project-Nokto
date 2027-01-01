@@ -2,6 +2,7 @@
 import { ask, canSee, explain, isConfigured, listModels, serverName, STRONG_MODELS, transcribe, usage } from "./agent.ts";
 import type { Frame, Options, Reply } from "./agent.ts";
 import { readFile } from "node:fs/promises";
+import { freemem } from "node:os";
 import { changeHologram, draftHologram, parseHologram, reviewHologram } from "./hologram.ts";
 import type { HoloSpec, Photo } from "./hologram.ts";
 import { duoSystem, isRivalName } from "./duo.ts";
@@ -141,7 +142,7 @@ export function createApi({ memory, conversation, settings, desktop, local, natu
 
   const think = (message: string, options: Options) => {
     const brain = options.brain ?? settings.config.brain;
-    return ask(settings.config, message, { ...options, brain, local: brain === "gemini" ? null : local.ready });
+    return ask(settings.config, message, { ...options, brain, local: brain === "gemini" || !local.installed ? null : () => local.wake() });
   };
 
   /** Questions on the screen that wait for a click, by a number that only that window knows. */
@@ -596,7 +597,10 @@ Say what this part is called, what it is for and how it does that, in two or thr
     switch (pathname) {
       case "/api/agent/ask": return askRoute(body);
       case "/api/look": return lookRoute(body);
-      case "/api/hologram": return hologramRoute(body);
+      case "/api/hologram":
+        // A large 3D model and the AI on this PC do not both fit into a small memory. The AI loads again when somebody asks.
+        if (freemem() < 3e9) local.stop();
+        return hologramRoute(body);
       case "/api/hologram/part": return partRoute(body);
       case "/api/board": return boardRoute(body);
       case "/api/board/read": return readRoute(body);
@@ -665,7 +669,7 @@ Say what this part is called, what it is for and how it does that, in two or thr
       case "/api/graph": return reply(memory.scored());
       case "/api/learned": return reply(learned.topics);
       case "/api/conversation": return reply(conversation.turns);
-      case "/api/settings": return reply({ ...settings.visible(), configured: isConfigured(settings.config, local.ready), naturalReady: natural.status.state === "ready", version: desktop.version });
+      case "/api/settings": return reply({ ...settings.visible(), configured: isConfigured(settings.config, local.installed), naturalReady: natural.status.state === "ready", version: desktop.version });
       case "/api/screens": return reply(await desktop.screens());
       case "/api/skills": return reply(skills.all());
       case "/api/ai/usage": return reply(usage(settings.config));

@@ -16,7 +16,8 @@ export type Options = {
   /** Gets the whole answer so far, each time it grows. */
   onText?: (text: string) => void;
   signal?: AbortSignal;
-  local?: Local;
+  /** The model on this PC, or a way to load it when it is needed. */
+  local?: Local | (() => Promise<NonNullable<Local>>);
   /** Who starts first: "auto" is Gemini with this PC as the backup, "local" this PC alone, "other" the AI that the user added. */
   brain?: string;
   /** How long Gemini may think before it answers. */
@@ -282,6 +283,12 @@ const argsOf = (raw: string) => { try { return JSON.parse(raw || "{}"); } catch 
 const unthink = (text: string) => text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim();
 
 /** Any server that speaks the OpenAI chat format: Claude, many others, and the model on this PC. */
+/** Loads the model on this PC only when its turn has really come. */
+function onThisPc(local: NonNullable<Options["local"]>, runner: (at: NonNullable<Local>) => Runner): Runner {
+  if (typeof local !== "function") return runner(local);
+  return { ...runner({ url: "", key: "" }), run: async (emit, signal) => runner(await local()).run(emit, signal) };
+}
+
 function compatibleRunner(name: string, url: string, key: string, model: string, message: string, options: Options, system: string, extra: object = {}, onTurn?: OnTurn): Runner {
   const content = options.images?.length
     ? [{ type: "text", text: message }, ...options.images.flatMap((image) => [{ type: "text", text: `[The next image is ${image.about ?? `a live frame from the user's ${image.label}`}.]` }, image.mime === "application/pdf" ? { type: "file", file: { filename: "file.pdf", file_data: `data:application/pdf;base64,${image.data}` } } : { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.data}` } }])]
@@ -384,7 +391,7 @@ export function explain(provider: string, error: unknown, chat = true): string {
   return `I couldn't reach ${provider}. Check your internet connection and try again.`;
 }
 
-export const isConfigured = (config: AiConfig, local?: Local) => Boolean(config.geminiKey || config.groqKey || config.openrouterKey || config.baseUrl || local);
+export const isConfigured = (config: AiConfig, local = false) => Boolean(config.geminiKey || config.groqKey || config.openrouterKey || config.baseUrl || local);
 /** The free models by service, with what they have done today. */
 export const usage = (config: AiConfig) => [{ id: "gemini", name: "Gemini", key: config.geminiKey, models: [...new Set([config.geminiModel, ...GEMINI_FALLBACKS])].filter(Boolean) }, ...POOL.map(({ id, name, models }) => ({ id, name, key: config[`${id}Key`], models: [...models.map((model) => model.id), ...(id === "groq" ? [LISTENER] : [])] }))]
   .map(({ key, models, ...service }) => ({ ...service, ready: Boolean(key), models: models.map((model) => ({ name: model, ...ledger.today(model) })) }));
@@ -432,7 +439,7 @@ export async function ask(config: AiConfig, message: string, given: Options = {}
   } });
   // The model on this PC reads text only.
   const pc = options.local && !options.images?.length
-    ? tag("local", compatibleRunner("This PC", `${options.local.url}/v1`, options.local.key, "local", message, { ...options, maxTokens: options.maxTokens ?? 500 }, handless, { chat_template_kwargs: { enable_thinking: false } })) : null;
+    ? tag("local", onThisPc(options.local, (at) => compatibleRunner("This PC", `${at.url}/v1`, at.key, "local", message, { ...options, maxTokens: options.maxTokens ?? 500 }, handless, { chat_template_kwargs: { enable_thinking: false } }))) : null;
   let cloud: Runner[] = [];
   if (config.geminiKey) {
     const parts: unknown[] = [{ text: message }];

@@ -8,6 +8,8 @@ import { fitHologram, joined } from "./hologramGeometry";
 const MAX_PARTS = 48;
 /** Splitting looks at every corner of every triangle, which is not worth a long pause. */
 const MAX_SPLIT = 400_000;
+/** A picture of 4096 by 4096 takes 85 MB once it is unpacked, and a model can bring a dozen. */
+const MAX_PICTURE = 1024;
 
 type Piece = { name: string; surfaces: Surface[]; box: THREE.Box3 };
 
@@ -95,11 +97,32 @@ async function surfaceLook(mesh: THREE.Mesh, parser: any): Promise<{ look: Omit<
   };
 }
 
+/** Leaves the pictures that are never shown packed: bumps, roughness and shade. */
+const onlyColors = (parser: any) => ({
+  name: "only-colors",
+  beforeRoot: async () => {
+    for (const material of parser.json.materials ?? []) {
+      delete material.normalTexture;
+      delete material.occlusionTexture;
+      delete material.pbrMetallicRoughness?.metallicRoughnessTexture;
+    }
+  },
+});
+
+async function shrink(texture: THREE.Texture | null) {
+  const image = texture?.image as ImageBitmap | undefined;
+  if (!texture || !(image instanceof ImageBitmap) || Math.max(image.width, image.height) <= MAX_PICTURE) return;
+  const scale = MAX_PICTURE / Math.max(image.width, image.height);
+  texture.image = await createImageBitmap(image, { resizeWidth: Math.max(1, Math.round(image.width * scale)), resizeHeight: Math.max(1, Math.round(image.height * scale)), resizeQuality: "medium", premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  texture.needsUpdate = true;
+  image.close();
+}
+
 /** Reads a .glb file and turns it into parts that stand on the projector. */
 export async function readModel(data: ArrayBuffer, extras: BuiltPart[] = []): Promise<BuiltHologram> {
   // Many models are packed. The unpacker stands beside the app and is only fetched when one of them needs it.
   const draco = new DRACOLoader().setDecoderPath("/draco/").setWorkerLimit(2);
-  const gltf = await new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder).parseAsync(data, "").finally(() => draco.dispose());
+  const gltf = await new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder).register(onlyColors).parseAsync(data, "").finally(() => draco.dispose());
   gltf.scene.updateMatrixWorld(true);
   const meshes: THREE.Mesh[] = [];
   gltf.scene.traverseVisible((object) => { if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh); });
@@ -109,6 +132,8 @@ export async function readModel(data: ArrayBuffer, extras: BuiltPart[] = []): Pr
   const pieces: Piece[] = [];
   for (const mesh of meshes) {
     const { look, channel } = await surfaceLook(mesh, gltf.parser);
+    await shrink(look.map);
+    await shrink(look.emissiveMap);
     const geometry = bake(mesh, channel);
     if (!geometry) continue;
     const name = realName(mesh.name) || realName(mesh.parent?.name ?? "");

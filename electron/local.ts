@@ -1,13 +1,13 @@
 /**
  * The AI that runs on this PC: llama.cpp's own server with a small open model. It is downloaded only when the user asks
- * for it, listens on 127.0.0.1 behind a random key, and gives its memory back after a few idle minutes.
+ * for it, listens on 127.0.0.1 behind a random key, loads only when it is asked, and gives its memory back after two idle minutes.
  */
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
-import { constants, setPriority } from "node:os";
+import { constants, freemem, setPriority } from "node:os";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -31,7 +31,9 @@ export const MODELS: Record<string, File & { name: string }> = {
     url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
   },
 };
-const IDLE_SECONDS = 600;
+const IDLE_SECONDS = 120;
+/** What Windows, NOKTO and the user's other programs keep for themselves beside the model. */
+const SPARE = 1.5e9;
 
 export type LocalStatus = {
   state: "none" | "downloading" | "starting" | "ready" | "stopped" | "failed";
@@ -81,7 +83,10 @@ export class LocalAi {
   status: LocalStatus;
 
   /** `program` replaces the downloaded server in tests. */
-  constructor(folder: string, program = "") {
+  #free: () => number;
+
+  constructor(folder: string, program = "", free = freemem) {
+    this.#free = free;
     this.#folder = folder;
     this.#program = program || join(folder, BUILD, "llama-server.exe");
     const model = Object.keys(MODELS).find(this.#installed);
@@ -91,8 +96,19 @@ export class LocalAi {
   #modelPath = (model: string) => join(this.#folder, `${model}.gguf`);
   #installed = (model: string) => Boolean(MODELS[model]) && existsSync(this.#modelPath(model)) && existsSync(this.#program);
 
-  /** Where to ask, or null when it cannot answer now. */
-  get ready(): Local { return this.status.state === "ready" ? this.#server : null; }
+  /** It can answer, perhaps after a moment of loading. */
+  get installed() { return this.#installed(this.status.model); }
+
+  /** Where to ask. It is loaded only when somebody asks, because it takes gigabytes of memory. */
+  async wake(): Promise<NonNullable<Local>> {
+    if (!this.#process && this.status.state !== "starting") void this.start();
+    for (const deadline = Date.now() + 60000; Date.now() < deadline;) {
+      if (this.status.state === "ready" && this.#server) return this.#server;
+      if (this.status.state !== "starting") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(this.status.error || "The AI on this PC is not ready.");
+  }
 
   async install(model: string) {
     if (!MODELS[model]) throw new Error("Unknown model.");
@@ -130,9 +146,15 @@ export class LocalAi {
   async start() {
     const { model } = this.status;
     if (!this.#installed(model) || this.#process) return;
+    if (this.#free() < MODELS[model].size + SPARE) {
+      Object.assign(this.status, { state: "stopped", error: "The AI on this PC needs more free memory. Close some programs, or use the smaller model." });
+      return;
+    }
     Object.assign(this.status, { state: "starting", error: "" });
     const key = randomBytes(24).toString("hex");
     const url = `http://127.0.0.1:${await freePort()}`;
+    // Somebody may have stopped it while it looked for a port.
+    if (this.status.state !== "starting") return;
     // The key goes through the environment, because other programs can read command lines.
     const child = spawn(this.#program, [
       "-m", this.#modelPath(model), "--host", "127.0.0.1", "--port", new URL(url).port, "--no-ui",

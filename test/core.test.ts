@@ -1430,3 +1430,19 @@ test("a lesson lands on the map, and small talk on the board brings no textbooks
   const topics = await (await handle(new Request("app://cisco/api/learned"))).json() as Array<{ topic: string; times: number }>;
   assert.deepEqual(topics.map(({ topic, times }) => [topic, times]), [["Fractions", 2]]);
 });
+
+test("the AI on this PC loads only when it is asked, and never when memory is short", { skip: process.platform === "win32" }, async () => {
+  const folder = mkdtempSync(join(tmpdir(), "local-")), program = join(folder, "server");
+  writeFileSync(program, `#!${process.execPath}\nrequire("http").createServer((q, r) => r.end("{}")).listen(+process.argv[process.argv.indexOf("--port") + 1], "127.0.0.1");\n`, { mode: 0o755 });
+  writeFileSync(join(folder, "qwen3.5-2b.gguf"), "x");
+  const poor = new LocalAi(folder, program, () => 2e9);
+  await assert.rejects(poor.wake(), /more free memory/);
+  assert.equal(poor.status.state, "stopped");
+  const rich = new LocalAi(folder, program, () => 8e9);
+  assert.equal(rich.installed, true);
+  assert.equal(rich.status.state, "stopped");
+  try {
+    const [one, two] = await Promise.all([rich.wake(), rich.wake()]);
+    assert.equal(one.url, two.url);
+  } finally { rich.stop(); }
+});

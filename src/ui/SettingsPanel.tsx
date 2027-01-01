@@ -103,7 +103,7 @@ function OnThisPc({ settings, save }: { settings: Settings; save: Save }) {
           <button type="button" key={item.id} onClick={() => void install(item.id)}><b>Install {item.name}</b><span>{item.size}. {item.note}</span></button>
         ))}</div>}
         {installed && <>
-          <p role="status">{model?.name} is {status.state === "ready" ? "ready" : status.state === "starting" ? "starting" : "off"}. It gives its memory back after 10 quiet minutes.</p>
+          <p role="status">{model?.name} is {status.state === "ready" ? "loaded" : status.state === "starting" ? "loading" : "installed"}. It takes up to {model?.id.endsWith("2b") ? "1.5" : "3"} GB of memory while it works, so it loads only when it is needed and leaves after 2 quiet minutes.</p>
           <label className="field">Who answers<select value={settings.brain} onChange={(event) => void save({ brain: event.target.value })}>
             <option value="auto">Gemini first, this PC when Gemini is slow</option>
             <option value="local">This PC only, chat stays private</option>
