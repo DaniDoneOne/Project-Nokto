@@ -42,6 +42,12 @@ if (process.platform === "linux") {
   writeFileSync(join(home, ".config", "user-dirs.dirs"), ["Desktop", "Documents", "Download"].map((name) => `XDG_${name.toUpperCase()}_DIR="$HOME/${name === "Download" ? "Downloads" : name}"`).join("\n"));
   Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: join(home, ".config") });
 }
+// A pretended Windows with one program, and a user who clicks what `plays` says.
+const world = join(profile, "world.json"), pretend = (more) => writeFileSync(world, JSON.stringify({ ...JSON.parse(existsSync(world) ? readFileSync(world, "utf8") : "{}"), ...more }));
+if (process.platform === "linux") {
+  pretend({ app: "WINWORD", text: "", plays: [], buttons: [["File", 90, 60], ["Save a Copy", 160, 330]] });
+  Object.assign(process.env, { NOKTO_HELPER: join(import.meta.dirname, "windows.mjs"), NOKTO_PLAYS: world });
+}
 // A little website for NOKTO to use, in a real browser when there is one.
 const chrome = process.env.NOKTO_BROWSER ?? "/usr/bin/google-chrome";
 const drives = process.platform === "linux" && existsSync(chrome);
@@ -114,6 +120,10 @@ try {
             () => ({ name: "browser_type", args: { ref: ref("Message"), text: "hello from NOKTO", enter: true } }),
           ][views.length]?.();
           return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [next ? { functionCall: next } : { text: "The second song is playing." }] } }] })}\n\n`);
+        }
+        if (/how to save a copy/.test(said)) {
+          const next = [{ name: "teach_on_screen", args: { skill: "Save a copy", app: "Word" } }, { name: "guide_step", args: { ref: "s0", say: "Click File.", hint: "Where does a document leave Word?", action: "click" } }, { name: "guide_step", args: { ref: "s1", say: "Click Save a Copy.", hint: "You want a second one.", action: "click" } }, { name: "finish_guide", args: { worked: true } }][body.contents.flatMap((turn) => turn.parts).filter((part) => part.functionResponse).length];
+          return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [next ? { functionCall: next } : { text: "You saved a copy." }] } }] })}\n\n`);
         }
         if (/plan my party/.test(said)) {
           const step = body.contents.flatMap((turn) => turn.parts).filter((part) => part.functionResponse).length;
@@ -508,6 +518,54 @@ try {
   await small.keyboard.press("Enter");
   await page.locator(".progress").waitFor({ timeout: 20000 });
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.getTitle() === "NOKTO companion" || !window.isResizable())?.isVisible() ?? false), false, "the companion should leave when the dashboard opens");
+
+  if (process.platform === "linux") {
+    // Shown once, then with hints, then alone, then handed over. At the end the guard sees a dangerous command.
+    const skills = () => JSON.parse(readFileSync(join(profile, "mastery.json"), "utf8")), until = async (what, test) => { for (let wait = 0; wait < 80; wait += 1) { try { if (test()) return; } catch { /* not written yet */ } await page.waitForTimeout(250); } throw new Error(`Waited in vain: ${what}`); };
+    const call = (path, body) => page.evaluate(([path, body]) => { void fetch(`/api/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }, [path, body]);
+    const coach = small.locator(".coach");
+    await idle();
+    await say("show me how to save a copy in Word");
+    await small.getByRole("alertdialog").getByRole("button", { name: "Allow", exact: true }).click({ timeout: 30000 });
+    await coach.getByText("Click File.").waitFor({ timeout: 30000 });
+    await page.waitForTimeout(2500);
+    const pointer = app.windows().find((window) => window.url().includes("pointer"));
+    watch(pointer);
+    assert.ok(await pointer.evaluate(() => { const field = document.querySelector("canvas"); return field.getContext("2d").getImageData(0, 0, 200, 120).data.some((value) => value > 0); }), "the frame should be around the File button");
+    await shot("12-pointer", pointer);
+    await shot("12-guide", small);
+    pretend({ plays: ["File"] });
+    await coach.getByText("Click Save a Copy.").waitFor({ timeout: 20000 });
+    pretend({ plays: ["Save a Copy"] });
+    await until("shown once", () => skills()[0].level === 1);
+    for (const level of [2, 3]) {
+      await coach.waitFor({ state: "detached", timeout: 20000 });
+      await idle();
+      await call("practice", { name: "Save a copy" });
+      await coach.getByText(level === 2 ? "Where does a document leave Word?" : "On your own this time").waitFor({ timeout: 20000 });
+      pretend({ plays: ["File", "Save a Copy"] });
+      await until(`level ${level}`, () => skills()[0].level === level);
+    }
+    await small.getByText("Yes, from now on you do it").click({ timeout: 20000 });
+    await until("handed over", () => skills()[0].routine);
+    await page.waitForTimeout(3000);
+    pretend({ app: "WindowsTerminal", text: "PS C:\\x> git reset --hard" });
+    await call("settings", { guard: true, guardApps: "windowsterminal" });
+    await small.locator(".warning").getByText("cannot be undone").waitFor({ timeout: 20000 });
+    await shot("13-guard", small);
+    await call("settings", { guard: false });
+    // The duel and the map of skills.
+    await app.evaluate(({ BrowserWindow }) => { const large = BrowserWindow.getAllWindows().find((window) => window.isResizable()); large.restore(); large.show(); });
+    await say("duel me on graphs of lines");
+    for (let line = 0; line < 3 && !await page.locator(".duel-why, .duel-truth").count(); line += 1) { const one = page.locator(".duel li > button").nth(line); if (await one.isEnabled()) await one.click({ timeout: 20000 }); await page.waitForTimeout(500); }
+    await shot("14-duel");
+    await page.locator(".duel").getByRole("button", { name: "Close" }).click();
+    await say("show me my skills");
+    await page.locator(".learned-count").getByText("1").waitFor({ timeout: 20000 });
+    await page.getByRole("button", { name: "Save a copy, yours" }).click();
+    await page.getByRole("button", { name: "Do it for me" }).waitFor();
+    await shot("14-skills");
+  }
 
   assert.ok(JSON.parse(readFileSync(join(profile, "conversation.json"), "utf8")).some((turn) => turn.content === "hi from the corner"), "both windows share one chat");
   assert.deepEqual(problems, []);

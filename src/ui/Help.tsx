@@ -36,6 +36,12 @@ export const COMMANDS: Array<[title: string, lines: Line[], about?: string]> = [
     ["Document what I do on my screen", "he watches while you work and writes a guide with pictures, as a Word document in Documents"],
     ["Stop documenting", "finishes the guide"],
   ]],
+  ["Learn it, then hand it over", [
+    ["Show me how to export a PDF in Word", "he points at the real buttons, you click. Next time he only gives hints, then he only watches, and then it is yours"],
+    ["Show me my skills", "everything you can do without him, and what to try again. For what is yours he can take over: then one sentence is enough"],
+    ["Duel", "Vektra hides one mistake in something correct. Find it and say why. Equations, derivatives, integrals, graphs and more"],
+    ["Duel me on fractions", "begins with a topic"],
+  ], "He never clicks while he guides you. The guard in Settings warns you before mistakes such as a command that deletes too much. It is off until you turn it on."],
   ["A team of agents", [
     ["Compare three laptops for students and write a report", "NOKTO splits a large job, shows you who does what, and several agents work at the same time"],
     ["Use your team to plan a trip to Kyoto", "asks for the team by name"],

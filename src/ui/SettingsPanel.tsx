@@ -8,7 +8,7 @@ import { NATURAL_VOICES, useSpeech } from "../hud/useSpeech";
 import { BACKDROPS, BODIES, THEMES, backdropOf, bodyOf, themeById } from "../themes";
 import type { CoreKind } from "../themes";
 
-const SECTIONS = ["Look", "AI", "Skills", "Voice", "Companion", "Updates", "App"] as const;
+const SECTIONS = ["Look", "AI", "Skills", "Voice", "Companion", "Guard", "Updates", "App"] as const;
 export type Section = (typeof SECTIONS)[number];
 type Save = (changes: object) => Promise<void>;
 
@@ -68,6 +68,28 @@ function Look({ settings, save }: { settings: Settings; save: Save }) {
       </section>
       <Switch label="No animations" note="Turns off new shapes, the cubes of windows and words, and what happens when NOKTO forgets" on={settings.still} onChange={(still) => void save({ still })} />
       <Switch label="Full screen" note="F11. Move to the top edge for the window buttons" on={settings.fullscreen} onChange={() => void post("window", { action: "fullscreen" })} />
+    </>
+  );
+}
+
+/** Programs by the name that people know them by. */
+const KNOWN: Record<string, string> = { code: "VS Code", windowsterminal: "Terminal", powershell: "PowerShell", cmd: "Command Prompt", msedge: "Edge", chrome: "Chrome", explorer: "File Explorer", winword: "Word", excel: "Excel", powerpnt: "PowerPoint", outlook: "Outlook", olk: "Outlook", ms_teams: "Teams", applicationframehost: "Store apps" };
+/** Warns before mistakes, in the programs that are ticked here and nowhere else. */
+function GuardSection({ settings, save }: { settings: Settings; save: Save }) {
+  const [open, setOpen] = useState<string[]>([]), [problem, setProblem] = useState("");
+  useEffect(() => { get<string[]>("guard/apps").then(setOpen, (error: Error) => setProblem(error.message)); }, []);
+  const chosen = settings.guardApps.split(",").map((name) => name.trim()).filter(Boolean), all = [...new Set([...chosen, ...open.map((name) => name.toLowerCase())])];
+  const tick = (name: string, on: boolean) => void save({ guardApps: (on ? [...chosen, name] : chosen.filter((one) => one !== name)).join(",") });
+  return (
+    <>
+      <Switch label="Warn me before mistakes" note="A command that deletes too much, a mail without its attachment, a key that others would see" on={settings.guard} onChange={(guard) => void save({ guard })} />
+      <p>NOKTO looks only while one of the programs below is in front, and only at that window. In a console he reads the line that you type, on this PC. In other programs a picture of the window goes to your AI, at most every 25 seconds and only when something has changed. That uses your free requests. Nothing is saved.</p>
+      <section className="mind" aria-label="Where he may look"><h3>Where he may look</h3>
+        {all.map((name) => <Switch key={name} label={KNOWN[name] ?? name} on={chosen.includes(name)} onChange={(on) => tick(name, on)} />)}
+        {!all.length && <p>{problem || "Open the program that you want to add, then come back here."}</p>}
+      </section>
+      {settings.guard && !chosen.length && <p role="status">Choose at least one program. Until then he looks nowhere.</p>}
+      {settings.guardMuted && <div className="actions"><button className="quiet" onClick={() => void save({ guardMuted: "" })}>Bring back the warnings that I turned off</button></div>}
     </>
   );
 }
@@ -432,6 +454,7 @@ export default function SettingsPanel({ settings, section, onSection, level, onF
           <Switch label="Ctrl Shift Space to talk" note="Works in any program" on={settings.hotkey} onChange={(hotkey) => void save({ hotkey })} />
           <Switch label="Start with Windows" note="Opens as the companion" on={settings.startAtLogin} onChange={(startAtLogin) => void save({ startAtLogin })} />
         </>}
+        {section === "Guard" && <GuardSection settings={settings} save={save} />}
         {section === "Updates" && <Updates settings={settings} />}
         {section === "App" && <AppSection onForgetAll={onForgetAll} />}
         <div className="note" role="status">{note}</div>

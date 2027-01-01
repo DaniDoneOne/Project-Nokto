@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { approval, count, doing, plan, post, recording } from "../api";
+import { approval, coaching, count, doing, plan, post, recording, warning } from "../api";
 import type { Question } from "../api";
 import Rim, { Decode } from "./Rim";
 import { usePresence } from "./usePresence";
@@ -13,6 +13,8 @@ export function Doing() {
     if (command.type === "confirm") approval.set(JSON.parse(command.text ?? "null"));
     if (command.type === "plan") plan.set(JSON.parse(command.text ?? "null"));
     if (command.type === "recording") recording.set(JSON.parse(command.text ?? "null"));
+    if (command.type === "coach") coaching.set(JSON.parse(command.text ?? "null"));
+    if (command.type === "warn") warning.set(JSON.parse(command.text ?? "null"));
   }), []);
   const { shown, leaving } = usePresence(now || null);
   if (!shown) return null;

@@ -1,7 +1,7 @@
 {
   "name": "nokto-ai",
   "productName": "NOKTO",
-  "version": "3.2.2",
+  "version": "4.0.0",
   "description": "NOKTO, a voice-first AI desktop assistant with a live briefing wall and persistent memory.",
   "author": "Wan Danish",
   "license": "MIT",

@@ -574,3 +574,33 @@ input[type="range"] { accent-color: var(--a); }
 @media (max-width: 900px) { .settings { grid-template-columns: 1fr; grid-template-rows: auto 1fr; gap: 12px; } .settings nav { grid-auto-flow: column; overflow-x: auto; } .stand { left: 24px; top: auto; bottom: 170px; width: auto; translate: 0; } }
 @media (max-height: 640px) { .menu { --step: 50px; } }
 [data-calm] *, [data-calm] *::before, [data-calm] *::after { animation-duration: .01s !important; animation-delay: 0s !important; transition-duration: .01s !important; }
+
+/* NOKTO points, gives a hint, or only watches; and the guard. */
+.coach { display: grid; gap: 10px; width: min(400px, 100%); padding: 16px 20px; }
+.coach h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; font-size: 17px; font-weight: 560; line-height: 1.3; }
+.coach h3 small { flex: none; font-size: 13px; font-weight: 400; color: var(--soft); }
+.coach p { font-size: 17px; line-height: 1.4; }
+.coach progress { width: 100%; height: 4px; accent-color: var(--a); }
+.coach .actions button { padding: 7px 15px; }
+.coach.warning { --accent: #ffb84d; } .coach.warning h3 { color: #ffb84d; }
+[data-window="pointer"] body { background: transparent; }
+
+/* The duel: her work in the middle, the two of them at the side. */
+.duel { position: absolute; z-index: 20; inset: 7vh 3vw auto auto; display: grid; gap: 16px; width: min(1000px, 66vw); max-height: calc(100vh - 7vh - 150px); padding: 22px 28px 26px; overflow-y: auto; --accent: var(--rival, var(--b)); }
+.duel header { display: flex; align-items: center; gap: 18px; } .duel header h2 { flex: 1; font-size: 24px; font-weight: 520; }
+.duel .score { display: flex; align-items: center; gap: 7px; font-size: 15px; color: var(--soft); } .duel .score b { font-size: 24px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; } .duel .score i { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
+.duel-ask { font-size: 18px; } .duel-why { font-size: 17px; max-width: 62ch; }
+.duel-topics { display: flex; flex-wrap: wrap; gap: 10px; } .duel-topics button { display: grid; justify-items: start; text-align: left; } .duel-topics small { font-size: 12px; opacity: .75; } .duel-topics [data-level="3"] { border-color: #7df0ae; } .duel-topics [data-due] { border-color: var(--rival, var(--b)); }
+.duel-work[data-graph] { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: center; } .duel-graph { width: 100%; }
+.duel ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.duel li > :is(button, div) { display: flex; align-items: center; width: 100%; min-height: 58px; padding: 8px 18px; border-radius: min(var(--radius), 12px); }
+.duel li > button { background: color-mix(in srgb, var(--rim) 9%, transparent); transition: background .2s, translate .35s var(--out); } .duel li > button:is(:hover, :focus-visible):not(:disabled) { background: color-mix(in srgb, var(--rim) 30%, transparent); translate: 6px 0; } .duel li > button:disabled { cursor: default; }
+.duel li[data-state="wrong"] > button { box-shadow: inset 0 0 0 1.5px #ff7a70; color: #ffb3ad; } .duel li[data-state="fine"] > button { opacity: .5; } .duel li > .duel-truth { color: #7df0ae; }
+.tex { max-width: 100%; height: auto; }
+
+/* What they can do without him. */
+.learned g[data-mine] rect { fill: #7df0ae; stroke: #7df0ae; filter: drop-shadow(0 0 9px #7df0ae); } .learned g[data-kind="skill"]:not([data-mine]) rect { fill: color-mix(in srgb, var(--t) 25%, var(--back)); } .learned g[data-due] rect { stroke: #ffb84d; stroke-width: 3; }
+.learned aside[data-right] { left: auto; right: 18px; top: 66px; }
+.learned-count { position: absolute; right: 205px; top: 13px; margin: 0; font-size: 16px; color: var(--soft); pointer-events: none; } .learned-count b { font-size: 30px; font-weight: 560; color: #7df0ae; margin-right: 4px; }
+.learned-level { display: flex; align-items: center; gap: 5px; } .learned-level i { width: 11px; height: 11px; border: 1.5px solid #7df0ae; border-radius: 2px; } .learned-level i:last-of-type { margin-right: 6px; } .learned-level:is([data-level="1"], [data-level="2"], [data-level="3"]) i:nth-child(1), .learned-level:is([data-level="2"], [data-level="3"]) i:nth-child(2), .learned-level[data-level="3"] i:nth-child(3) { background: #7df0ae; }
+.learned aside ol { max-height: 26vh; margin: 0 0 12px; padding-left: 20px; overflow-y: auto; }

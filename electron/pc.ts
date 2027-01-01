@@ -4,11 +4,17 @@ import type { ChildProcess } from "node:child_process";
 import { join } from "node:path";
 
 export type Window = { id: number; title: string; app: string; kind: string; pid: number; minimized: boolean; active: boolean };
-export type Element = { name: string; role: string; value: string; x: number; y: number; pid: number; password: boolean };
+export type Element = { name: string; role: string; value: string; /** Its middle and its size. */ x: number; y: number; w?: number; h?: number; pid: number; password: boolean };
+/** What the user did within a short time. Which letters were typed is never said, only that something was. */
+export type Seen = { kind: "none" | "keys" | "typed" } | { kind: "click"; x: number; y: number; pid: number; element: Element | null };
 type Orders = {
   windows: () => Window[]; active: () => Window; at: (x: number, y: number) => Window;
   click: (x: number, y: number, button: string, times: number) => true; scroll: (x: number, y: number, steps: number) => true; type: (text: string) => true; keys: (codes: string) => true;
   window: (id: number, how: string) => true;
+  /** Waits up to `ms` for a click, for the keys with these codes, or for "typing". */
+  watch: (ms: number, what: string) => Seen;
+  /** The text that stands in the field or console in front. */
+  text: () => string;
   elements: () => Element[]; focused: () => Element | null; element: (x: number, y: number) => Element | null;
 };
 export type Order = <K extends keyof Orders>(what: K, ...args: Parameters<Orders[K]>) => Promise<ReturnType<Orders[K]>>;
@@ -25,6 +31,8 @@ export class Pc {
   /** Tests bring their own program. */
   constructor(folder: string, start?: () => ChildProcess) {
     this.#start = start ?? (() => {
+      // The smoke test brings a pretended Windows.
+      if (process.env.NOKTO_HELPER) return spawn(process.env.NOKTO_HELPER, { stdio: ["pipe", "pipe", "pipe"] });
       if (process.platform !== "win32") throw new Error("The mouse and keyboard can only be used on Windows.");
       return spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(folder, "pc.ps1")], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     });

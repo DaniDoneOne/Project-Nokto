@@ -24,6 +24,8 @@ export type Preferences = {
   learner: string;
   /** The voice of the second AI. Empty means one that differs from NOKTO's. */
   rivalVoice: string;
+  /** Warns before mistakes, in these programs only (names with commas). `guardMuted`: rules that nobody wants to hear again. */
+  guard: boolean; guardApps: string; guardMuted: string;
   /** Optional: opens all of Sketchfab instead of its open copy. */
   sketchfabToken: string;
 };
@@ -33,7 +35,7 @@ const DEFAULTS: Config = {
   theme: "arc", still: false, power: "auto", slow: false, knowledge: false, body: "", colors: "", rivalBody: "", rivalColors: "", backdrop: "",
   speak: true, voice: "", rate: 1, micId: "", wake: false,
   companion: true, companionAt: "", startAtLogin: false, hotkey: true, fullscreen: true, natural: true,
-  brain: "auto", learner: "", rivalVoice: "", sketchfabToken: "",
+  brain: "auto", learner: "", rivalVoice: "", sketchfabToken: "", guard: false, guardApps: "", guardMuted: "",
 };
 const SECRET = ["geminiKey", "groqKey", "openrouterKey", "apiKey", "sketchfabToken"] as const;
 

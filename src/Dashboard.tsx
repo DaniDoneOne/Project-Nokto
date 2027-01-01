@@ -9,6 +9,7 @@ import { onShow } from "./scene/Hologram";
 import { birth, whenBorn } from "./scene/places";
 import { light as lightly } from "./pace";
 import { boardWish, lessonsOf } from "./board";
+import { duelWish } from "./duel";
 import { isMapWish } from "./learningMap";
 import type { Lesson } from "./board";
 import { hologramViews } from "./scene/hologramViews";
@@ -18,7 +19,7 @@ import { HudContext } from "./hud/context";
 import { captureFrame } from "./hud/frames";
 import { growBlocks, placeBlock, settleBlocks } from "./hud/grid";
 import { addHistory, loadHistory, storeHistory } from "./hud/history";
-import { isDemoIntent, isPcTask, isResearchIntent, recordWish, topicFromPrompt, uiCommand, visionIntent } from "./hud/intents";
+import { isDemoIntent, isGuideWish, isPcTask, isResearchIntent, recordWish, topicFromPrompt, uiCommand, visionIntent } from "./hud/intents";
 import type { UiCommand } from "./hud/intents";
 import ScreenPicker from "./hud/ScreenPicker";
 import type { BlockContent, HistoryEntry, HudBlock } from "./hud/types";
@@ -31,6 +32,8 @@ import { Approval, Doing, MadeFiles, PlanList, Recording } from "./ui/Approval";
 import Board from "./ui/Board";
 import type { BoardHandle } from "./ui/Board";
 import Chat from "./ui/Chat";
+import { Coaching } from "./ui/Coaching";
+import Duel from "./ui/Duel";
 import Help from "./ui/Help";
 import { AttachButton, Chips, useDropAnywhere, useFiles } from "./ui/Files";
 import type { Attachment } from "./ui/Files";
@@ -107,6 +110,8 @@ export default function Dashboard({ initial }: { initial: Settings }) {
   const [recalled, setRecalled] = useState<string[]>([]);
   const [boardOpen, setBoardOpen] = useState(false);
   const [drawing, setDrawing] = useState(false);
+  /** The duel with Vektra: a topic, "any", an empty text for the list of topics, or null when there is none. */
+  const [dueling, setDueling] = useState<string | null>(null);
   const [sources, setSources] = useState<Array<{ title: string; url: string }>>([]);
   const board = useRef<BoardHandle>(null);
   const [draft, setDraft] = useState("");
@@ -177,13 +182,17 @@ export default function Dashboard({ initial }: { initial: Settings }) {
     setBlocks((list) => settle(entry.blocks.reduce(add, live(list))));
     hide("history");
   };
-  const leaveViews = () => { setMemoryOpen(false); setHologram(null); setBoardOpen(false); };
+  const leaveViews = () => { setMemoryOpen(false); setHologram(null); setBoardOpen(false); setDueling(null); };
+  const startDuel = (topic: string) => { leaveViews(); setRival("Vektra"); setDueling(topic); };
+  /** They do it again in the real program, and NOKTO only watches or gives hints. */
+  const practice = (name: string) => void nokto.request((onText, signal) => stream<Answer>("practice", { name }, signal, onText));
 
   // ---- holograms
-  const showHologram = (spec: HoloSpec, subject = spec.title, skip: string[] = []) => { setMemoryOpen(false); setBoardOpen(false); setApart(false); setPart(""); setHologram({ title: spec.title, spec, busy: "", subject, skip, parts: 0 }); };
+  const showHologram = (spec: HoloSpec, subject = spec.title, skip: string[] = []) => { setDueling(null); setMemoryOpen(false); setBoardOpen(false); setApart(false); setPart(""); setHologram({ title: spec.title, spec, busy: "", subject, skip, parts: 0 }); };
   const toOpen = useRef("");
   /** `skip` lists models to pass over; `own` asks NOKTO to design it himself instead of finding a model. */
   const design = async (subject: string, base: HoloSpec | null, { skip = [], own = false }: { skip?: string[]; own?: boolean } = {}) => {
+    setDueling(null);
     setMemoryOpen(false);
     setBoardOpen(false);
     setPart("");
@@ -251,6 +260,7 @@ export default function Dashboard({ initial }: { initial: Settings }) {
 
   // ---- the board
   const teach = async (message: string, again = false, files: Attachment[] = []) => {
+    setDueling(null);
     setMemoryOpen(false);
     setHologram(null);
     setBoardOpen(true);
@@ -265,6 +275,12 @@ export default function Dashboard({ initial }: { initial: Settings }) {
       return answer;
     }, "", () => nokto.openLines((raw, done) => (lessons = lessonsOf(raw, done)).map(({ say }) => ({ who: "nokto", text: say })), { onLine: (index) => board.current?.draw(lessons[index]) ?? Promise.resolve() }));
     setDrawing(false);
+  };
+  const openMap = async () => {
+    setMemoryOpen(false); setHologram(null); setDueling(null); setBoardOpen(true);
+    while (!board.current) await new Promise((resolve) => setTimeout(resolve, 30));
+    board.current.map();
+    nokto.say("This is what you have learned with me. Click something to go on from there.");
   };
   const saveBoard = async () => {
     if (!board.current) return;
@@ -397,20 +413,16 @@ export default function Dashboard({ initial }: { initial: Settings }) {
       if (/^(?:close|hide|leave|exit)(?: (?:the|this|it))?(?: (?:white)?board)?$/.test(plain)) { setBoardOpen(false); nokto.say("Closed."); return; }
       if (/^save(?: (?:the|this|it))?(?: (?:white)?board| picture)?$/.test(plain)) { await saveBoard(); return; }
     }
-    if (isMapWish(prompt)) {
-      setMemoryOpen(false); setHologram(null); setBoardOpen(true);
-      while (!board.current) await new Promise((resolve) => setTimeout(resolve, 30));
-      board.current.map();
-      nokto.say("This is what you have learned with me. Click a topic to go on from there.");
-      return;
-    }
-    const lesson = boardWish(prompt);
+    if (isMapWish(prompt)) { await openMap(); return; }
+    const challenge = duelWish(prompt);
+    if (challenge !== null) { startDuel(challenge || "any"); return; }
+    const show = isGuideWish(prompt), lesson = show ? null : boardWish(prompt);
     if (lesson !== null) {
       if (lesson) await teach(lesson); else { setMemoryOpen(false); setHologram(null); setBoardOpen(true); nokto.say("The board is ready. What shall we look at?"); }
       return;
     }
     if (wanted) { run(wanted); return; }
-    const task = isPcTask(prompt);
+    const task = show || isPcTask(prompt);
     if (hologram?.spec && !task) {
       const wantedLook = hologramLook(prompt);
       if (wantedLook) { show3d(wantedLook); nokto.say(wantedLook === "solid" ? "Here it is as a solid object." : wantedLook === "light" ? "Here it is as light." : "Back to cubes."); return; }
@@ -425,7 +437,7 @@ export default function Dashboard({ initial }: { initial: Settings }) {
     }
     if (task) {
       // "In this folder" is what the shared screen shows.
-      if (media.liveScreen()) { await seeAndAsk(prompt, { screen: true, camera: false }, true); return; }
+      if (media.liveScreen() && !show) { await seeAndAsk(prompt, { screen: true, camera: false }, true); return; }
       await follow(await nokto.request((onText, signal) => stream<Answer>("agent/ask", { message: prompt, focus_node_id: selected, rival, task, stage }, signal, onText), rival));
       return;
     }
@@ -475,6 +487,7 @@ export default function Dashboard({ initial }: { initial: Settings }) {
     if (menuOpen) setMenuOpen(false);
     else if (panels.length) hide(panels[panels.length - 1]);
     else if (hologram) setHologram(null);
+    else if (dueling !== null) setDueling(null);
     else if (boardOpen) setBoardOpen(false);
     else if (memoryOpen) setMemoryOpen(false);
     else setMenuOpen(true);
@@ -502,7 +515,7 @@ export default function Dashboard({ initial }: { initial: Settings }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const mode = memoryOpen ? "memory" : hologram ? "hologram" : boardOpen ? "board" : blocks.length ? "wall" : "home";
+  const mode = memoryOpen ? "memory" : hologram ? "hologram" : boardOpen || dueling !== null ? "board" : blocks.length ? "wall" : "home";
   const menu: MenuItem[] = [
     { id: "chat", label: "Chat", icon: "chat", active: panels.includes("chat"), run: () => (panels.includes("chat") ? hide("chat") : show("chat")) },
     { id: "research", label: "Research", icon: "research", active: Boolean(blocks.length), entries: [
@@ -515,7 +528,9 @@ export default function Dashboard({ initial }: { initial: Settings }) {
       { label: "New hologram", run: () => { setMemoryOpen(false); setDraft("Show me a hologram of "); command.current?.focus(); } },
       ...library.slice(0, 6).map((spec) => ({ label: spec.title, on: hologram?.spec === spec, run: () => showHologram(spec) })),
     ] },
-    { id: "board", label: "Board", icon: "edit", active: boardOpen, run: () => { setMemoryOpen(false); setHologram(null); setBoardOpen(!boardOpen); } },
+    { id: "board", label: "Board", icon: "edit", active: boardOpen, run: () => { setMemoryOpen(false); setHologram(null); setDueling(null); setBoardOpen(!boardOpen); } },
+    { id: "skills", label: "What you can do", icon: "skills", run: () => void openMap() },
+    { id: "duel", label: "Duel Vektra", icon: "duel", active: dueling !== null, run: () => (dueling === null ? startDuel("") : setDueling(null)) },
     { id: "vision", label: "Vision", icon: "eye", active: Boolean(media.camera || media.screen), entries: [
       { label: media.camera ? "Turn camera off" : "Turn camera on", on: Boolean(media.camera), run: () => (media.camera ? media.stopCamera() : void media.startCamera()) },
       { label: media.screen ? "Stop sharing screen" : "Share a screen", on: Boolean(media.screen), run: () => (media.screen ? media.stopScreen() : void media.startScreen()) },
@@ -582,7 +597,8 @@ export default function Dashboard({ initial }: { initial: Settings }) {
           <BlockStage blocks={blocks} onChange={setBlocks} onClose={closeBlock} onMetrics={(count) => { cols.current = count; }} />
         </div>
 
-        {mode === "board" && <Board ref={board} busy={drawing} sources={sources} onSave={() => void saveBoard()} onTeach={(wish) => { void teach(wish); }} onClose={() => { if (drawing) nokto.stop(); setBoardOpen(false); }} />}
+        {mode === "board" && dueling !== null && <Duel topic={dueling} onSay={(script) => nokto.perform(script, rival || "Vektra")} onClose={() => { nokto.stop(); setDueling(null); }} />}
+        {mode === "board" && boardOpen && <Board ref={board} busy={drawing} sources={sources} onDuel={startDuel} onPractice={practice} onDo={(wish) => void send(wish)} onSave={() => void saveBoard()} onTeach={(wish) => { void teach(wish); }} onClose={() => { if (drawing) nokto.stop(); setBoardOpen(false); }} />}
 
         <Speech text={nokto.caption} voice={voice} aloud={settings.speak} mode={mode} who={nokto.speaker} />
 
@@ -592,6 +608,7 @@ export default function Dashboard({ initial }: { initial: Settings }) {
           {mode === "hologram" && hologram?.spec && !hologram.busy && !part && voice === "idle" && <p className="hint">Click a part and NOKTO explains it</p>}
           <Recording onStop={() => void finishRecord()} />
           <Doing />
+          <Coaching />
           <Approval />
           <MadeFiles files={files} onClose={() => setFiles([])} />
           {status && <p className="status" role="alert">{status} {(mic.silent || mic.error) && <button className="link" onClick={() => openSettings("Voice")}>Choose a microphone</button>}</p>}

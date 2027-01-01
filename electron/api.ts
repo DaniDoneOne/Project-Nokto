@@ -6,8 +6,9 @@ import { freemem } from "node:os";
 import { changeHologram, draftHologram, parseHologram, reviewHologram } from "./hologram.ts";
 import type { HoloSpec, Photo } from "./hologram.ts";
 import { duoSystem, isRivalName } from "./duo.ts";
+import type { Coach } from "./coach.ts";
 import { CONTROLS, isControl } from "./control.ts";
-import type { Control, Task } from "./control.ts";
+import type { Control, Move, Task } from "./control.ts";
 import { isAtHome, TOOLS } from "./hands.ts";
 import type { Hands } from "./hands.ts";
 import type { LocalAi } from "./local.ts";
@@ -15,6 +16,8 @@ import { choose, isUid } from "./models.ts";
 import type { Models } from "./models.ts";
 import { VOICES } from "./natural.ts";
 import type { NaturalVoice } from "./natural.ts";
+import type { Mastery } from "./mastery.ts";
+import { TOPICS } from "../src/duel.ts";
 import { mapOf } from "./learned.ts";
 import type { Learned } from "./learned.ts";
 import { readLines } from "../src/sketch.ts";
@@ -45,7 +48,7 @@ export type Desktop = {
   look: () => Promise<{ frame: Frame; changed: boolean }>;
   window: (action: string, body: Record<string, unknown>) => void;
   /** Tell both windows that something shared has changed. */
-  announce: (what: "settings" | "conversation" | "memory") => void;
+  announce: (what: "settings" | "conversation" | "memory" | "mastery") => void;
   /** What NOKTO is doing right now, for both windows. Empty when he is done. */
   progress: (doing: string) => void;
   /** Shows a question in the small window as well, because NOKTO's large one may be out of the way. Null takes it back. */
@@ -56,6 +59,8 @@ export type Desktop = {
   recording: (now: Progress) => void;
   /** Moves the mouse and types into NOKTO's own window, to find out whether this PC lets him. */
   check: () => Promise<Array<{ name: string; ok: boolean; detail: string }>>;
+  /** The programs that have a window open, for the guard. */
+  apps: () => Promise<string[]>;
   settingsSaved: () => void;
   openDataFolder: () => void;
   install: (release: Release, onProgress: (fraction: number) => void) => Promise<void>;
@@ -83,9 +88,11 @@ const TEAMWORK = [
   { name: "make_plan", description: "Shows the user a plan for a longer job and waits for a yes. Call it before the first step.", parameters: { type: "OBJECT", properties: { title: string("The job in a few words."), steps: strings("3 to 12 short steps, the last one a check of the result.") }, required: ["title", "steps"] } },
   { name: "mark_step", description: "Marks a step of the plan, after you have seen that it worked.", parameters: { type: "OBJECT", properties: { number: { type: "NUMBER", description: "The number of the step, from 1." }, failed: { type: "BOOLEAN", description: "True when it could not be done in any way." } }, required: ["number"] } },
 ];
+/** Something that they can do alone and have handed over. */
+const ROUTINE = { name: "run_routine", description: "Loads one of the user's own routines: the steps the way they do it. Then do them with your tools.", parameters: { type: "OBJECT", properties: { name: string("Its exact name from the list.") }, required: ["name"] } };
 const isTeamwork = (name: string) => TEAMWORK.some((tool) => tool.name === name);
 /** These run at once, side by side, and never need a yes. */
-const isLookup = (name: string) => name === "use_skill" || LOOKUPS.some((tool) => tool.name === name);
+const isLookup = (name: string) => name === "use_skill" || name === ROUTINE.name || LOOKUPS.some((tool) => tool.name === name);
 /** What an agent is doing, in a few words for the plan. */
 const doingNow = (name: string, args: Record<string, unknown>) => {
   const of = (key: string) => String(args[key] ?? "").replace(/\s+/g, " ").trim(), last = (key: string) => of(key).split(/[\\/]/).filter(Boolean).at(-1) ?? "";
@@ -134,7 +141,7 @@ const need = (value: unknown, name: string, max: number) => {
   return value;
 };
 
-export function createApi({ memory, conversation, settings, desktop, local, natural, models, hands, control, skills, learned }: { learned: Learned; skills: Skills; memory: Memory; conversation: Conversation; settings: Settings; desktop: Desktop; local: LocalAi; natural: NaturalVoice; models: Models; hands: Hands; control: Control }) {
+export function createApi({ memory, conversation, settings, desktop, local, natural, models, hands, control, skills, learned, coach, mastery }: { coach: Coach; mastery: Mastery; learned: Learned; skills: Skills; memory: Memory; conversation: Conversation; settings: Settings; desktop: Desktop; local: LocalAi; natural: NaturalVoice; models: Models; hands: Hands; control: Control }) {
   const update = { found: null as Release | null, progress: 0, state: "idle" as "idle" | "downloading" | "failed", error: "" };
 
   const say = (role: "user" | "assistant", content: string) => { conversation.add(role, content); desktop.announce("conversation"); };
@@ -166,6 +173,38 @@ export function createApi({ memory, conversation, settings, desktop, local, natu
   }));
   const confirm = async (lines: string[], signal: AbortSignal, send: Send) => (await question({ lines }, signal, send)).yes;
 
+  /** Does one step. When a skill has just become theirs, they may hand it over. */
+  async function perform(move: Move, signal: AbortSignal, send: Send) {
+    const stop = () => coach.end();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      const done = await alone(() => (signal.aborted ? Promise.reject(new Error("Stopped.")) : move.run()));
+      if (done.earned || /practice|guide/i.test(move.say)) desktop.announce("mastery");
+      if (!done.earned) return done;
+      const mine = "Yes, from now on you do it", said = await question({ lines: [`“${done.earned}” is yours now. Shall I do it for you from here on?`], choices: [mine, "No, I like doing it myself"] }, signal, send);
+      if (said.text === mine) { mastery.routine(done.earned, true); desktop.announce("mastery"); }
+      return { ...done, result: `${done.result} ${said.text === mine ? "They also want you to do it for them from now on. Say that one sentence is enough." : "They want to go on doing it themselves."}` };
+    } finally { signal.removeEventListener("abort", stop); }
+  }
+  /** They try a skill again, from the map. Only his eyes are needed for that, not an AI. */
+  function practiceRoute(body: any) {
+    const name = need(body.name, "skill", 80), skill = mastery.skills.find((one) => one.name === name && one.kind === "pc" && one.steps.length);
+    if (!skill) throw new BadRequest("NOKTO does not know the steps of that yet.");
+    return streamed(async (_onText, signal, send) => {
+      try {
+        const move = await control.prepare({ name: "teach_on_screen", args: { skill: skill.name, app: skill.app } }, { asked: name, seen: false, typed: "", target: 0 });
+        if (move.ask?.length && !await confirm(move.ask, signal, send)) return { answer: "All right, not now.", ok: true };
+        const before = mastery.skills.find((one) => one.name === name)!, { result } = await perform(move, signal, send), now = mastery.skills.find((one) => one.name === name)!;
+        desktop.announce("mastery");
+        const answer = now.at === before.at ? (/not seen most/.test(result) ? "I did not see enough of it to count that. Try it once more." : "No problem. We can try it again any time.")
+          : now.routine && !before.routine ? "Done. From now on, one sentence is enough and I do it your way." : now.level === 3 && before.level < 3 ? "You did that completely alone. It is yours now."
+          : now.level > before.level ? "Good. Next time you do it without any hints." : now.level === 3 && now.again > before.again ? "Still yours." : "Done, with a little help. Next time we try the same again.";
+        say("assistant", answer);
+        return { answer, ok: true };
+      } finally { control.end(""); }
+    });
+  }
+
   /** Limits per minute pass soon. A job that has begun waits for that instead of failing. */
   async function patiently(message: string, options: Options, signal: AbortSignal, onWait: (seconds: number) => void) {
     for (let tries = 0; ; tries += 1) {
@@ -191,7 +230,7 @@ export function createApi({ memory, conversation, settings, desktop, local, natu
     const job: Task = crew?.job ?? { asked: message, seen: Boolean(options.images?.length), typed: "", target: 0 };
     /** Only pages that a search has found or the user has named are read, so that no page can send NOKTO to an address with something private in it. */
     const links = crew?.links ?? new Set(message.match(/https?:\/\/[^\s<>"')\]]+/g) ?? []);
-    const offered: Array<{ name: string }> = crew ? [...TOOLS, ...CONTROLS, ...LOOKUPS].filter(({ name }) => crew.tools.includes(name)) : [...TOOLS, ...CONTROLS, ...LOOKUPS, skills.tool(), ...TEAMWORK, SHARE_WORK, DOCUMENT, ...(stage ? PROJECTOR : [])];
+    const offered: Array<{ name: string }> = crew ? [...TOOLS, ...CONTROLS, ...LOOKUPS].filter(({ name }) => crew.tools.includes(name)) : [...TOOLS, ...CONTROLS, ...LOOKUPS, ...(mastery.skills.some(({ routine }) => routine) ? [ROUTINE] : []), skills.tool(), ...TEAMWORK, SHARE_WORK, DOCUMENT, ...(stage ? PROJECTOR : [])];
     let tokens = 0;
     /** Views of pages and of the screen, oldest first. Only the latest ones stay in the conversation: each is large, and the old ones are out of date. */
     const views: Array<{ response: { view?: unknown }; parts?: unknown[] }> = [];
@@ -222,6 +261,11 @@ export function createApi({ memory, conversation, settings, desktop, local, natu
     const lookup = async ({ name, args }: { name: string; args: Record<string, unknown> }): Promise<object> => {
       try {
         if (name === "use_skill") { const text = skills.text(args.name); return text ? { result: text } : { error: "There is no such skill." }; }
+        if (name === ROUTINE.name) {
+          const skill = mastery.skills.find((one) => one.routine && one.name.toLowerCase() === String(args.name ?? "").trim().toLowerCase());
+          if (!skill) return { error: "There is no such routine." };
+          return { result: `This is how the user does “${skill.name}” in ${skill.app}. Open the program if needed, look at the screen, and do it with your screen_ tools now. If something looks different, find another way to the same goal. Ask for what only they can know, such as a name.\n${skill.steps.map((step, index) => `${index + 1}. ${step.say}${step.name ? ` [${step.role} “${step.name}”]` : ""}${step.keys ? ` [${step.keys}]` : ""}`).join("\n")}` };
+        }
         if (name === "search_web") {
           const query = String(args.query ?? "").trim().slice(0, 200);
           if (!query) return { error: "The query is empty." };
@@ -269,8 +313,8 @@ export function createApi({ memory, conversation, settings, desktop, local, natu
         if (move.ask?.length && !await confirm(move.ask, signal, send)) return { response: { error: "The user said no. Do not try again, and do not look for a way around it." } };
         if (signal.aborted) return { response: { error: "Stopped." } };
         crew?.note(move.say);
-        if (!crew) desktop.progress(move.say);
-        const { result, view } = await alone(() => (signal.aborted ? Promise.reject(new Error("Stopped.")) : move.run()));
+        if (!crew) desktop.progress(coach.lesson ? "" : move.say);
+        const { result, view } = await perform(move, signal, send);
         const made = { response: { result, ...(view ? { view: view.text } : {}) }, ...(view?.picture ? { parts: [{ inlineData: { mimeType: "image/jpeg", data: view.picture } }] } : {}) };
         if (view) {
           views.push(made);
@@ -360,6 +404,7 @@ export function createApi({ memory, conversation, settings, desktop, local, natu
         remembered.length && `From your own memory. Use what fits the question, and trust the user's newer words over it:\n${remembered.map(({ label, detail }) => `- ${label}: ${detail.slice(0, 500)}`).join("\n")}`,
         stage && `On the projector right now: a hologram of ${stage}.`,
         topic && `The user is focused on this memory: ${topic.label}. ${topic.detail}`,
+        (task || /\b(?:how|teach|show|guide|practi[cs]e|routine|usual)\b/i.test(message) || mastery.skills.some(({ routine }) => routine)) && mastery.told() && `Skills on this PC that they learned with you: ${mastery.told()}.`,
         sources.length && `Research sources:\n${sources.map((source) => `- ${source.title}: ${source.snippet} (${source.url})`).join("\n")}`,
       ].filter(Boolean).join("\n\n");
       let heard = "";
@@ -591,7 +636,7 @@ Say what this part is called, what it is for and how it does that, in two or thr
   }
 
   /** What ends with him speaking. The voice wakes up now, so that it is there when the answer is. */
-  const SPEAKS = /^\/api\/(?:agent\/ask|look|board|hologram|hologram\/part|research|record|transcribe)$/;
+  const SPEAKS = /^\/api\/(?:agent\/ask|look|board|practice|hologram|hologram\/part|research|record|transcribe)$/;
   async function post(pathname: string, body: any): Promise<Response | null> {
     if (settings.config.speak && SPEAKS.test(pathname)) natural.wake();
     switch (pathname) {
@@ -604,6 +649,18 @@ Say what this part is called, what it is for and how it does that, in two or thr
       case "/api/hologram/part": return partRoute(body);
       case "/api/board": return boardRoute(body);
       case "/api/board/read": return readRoute(body);
+      case "/api/practice": return practiceRoute(body);
+      case "/api/coach": if (["show", "next", "stop"].includes(body.press)) coach.press(body.press); return reply({});
+      case "/api/mastery/routine": mastery.routine(need(body.name, "skill", 80), body.on === true); desktop.announce("mastery"); return reply({});
+      case "/api/mastery/forget": mastery.forget(typeof body.name === "string" ? body.name.slice(0, 80) : ""); desktop.announce("mastery"); return reply({});
+      case "/api/mastery/duel": {
+        const topic = TOPICS.find(({ id }) => id === body.topic);
+        if (!topic) throw new BadRequest("Invalid topic.");
+        const skill = mastery.dueled(topic.name, "Mathematics", body.won === true);
+        desktop.announce("mastery");
+        return reply(skill);
+      }
+      case "/api/guard/mute": await settings.update({ guardMuted: [...new Set([...settings.config.guardMuted.split(",").filter(Boolean), need(body.id, "rule", 40)])].join(",") }); desktop.settingsSaved(); desktop.announce("settings"); return reply({});
       case "/api/learned/forget": learned.forget(typeof body.topic === "string" ? body.topic.slice(0, 80) : ""); return reply({});
       case "/api/board/save": return reply({ path: await hands.keep("Board.png", Buffer.from(need(body.picture, "picture", 12_000_000), "base64")) });
       case "/api/record": return recordRoute(body);
@@ -668,6 +725,8 @@ Say what this part is called, what it is for and how it does that, in two or thr
     switch (pathname) {
       case "/api/graph": return reply(memory.scored());
       case "/api/learned": return reply(learned.topics);
+      case "/api/mastery": return reply(mastery.skills);
+      case "/api/guard/apps": return reply(await desktop.apps());
       case "/api/conversation": return reply(conversation.turns);
       case "/api/settings": return reply({ ...settings.visible(), configured: isConfigured(settings.config, local.installed), naturalReady: natural.status.state === "ready", version: desktop.version });
       case "/api/screens": return reply(await desktop.screens());

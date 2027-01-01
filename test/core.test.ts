@@ -19,7 +19,7 @@ import { download, findUpdate, isNewer } from "../electron/update.ts";
 import { hologramLook, hologramSubject, insideOf, isAnotherOne, isHologramChange, isHologramIntent, mindOf, MINDS, openingOf } from "../src/hologram.ts";
 import { every, isLight, isSoftware } from "../src/pace.ts";
 import { buildFigure, FIGURES, SEATS } from "../src/scene/figures.ts";
-import { isPcTask, named, recordWish, uiCommand } from "../src/hud/intents.ts";
+import { isGuideWish, isPcTask, named, recordWish, uiCommand } from "../src/hud/intents.ts";
 import { overlap, boardText, boardWish, boxOf, erased, fitted, formulaOf, hullOf, inside, lessonsOf, plotLines, pour, strokeOf, touches } from "../src/board.ts";
 import type { Plot, Stroke } from "../src/board.ts";
 import { formula } from "../src/formula.ts";
@@ -42,7 +42,13 @@ import { dismissed, duoLines, invited, looksAt } from "../src/hud/duo.ts";
 import { nextCut, subtitle, wordAt } from "../src/hud/speechText.ts";
 import { makeDocx, readDocx } from "../electron/docx.ts";
 import type { Browser, Target } from "../electron/browser.ts";
-import { Control, isControl, keyCodes } from "../electron/control.ts";
+import { Control, isControl } from "../electron/control.ts";
+import { keyCodes } from "../electron/keys.ts";
+import { Coach, findElement } from "../electron/coach.ts";
+import type { Card, Mark } from "../electron/coach.ts";
+import { Guard, ruleFor, typedCommand } from "../electron/guard.ts";
+import { Mastery } from "../electron/mastery.ts";
+import { TOPICS, duel, duelWish, sound } from "../src/duel.ts";
 import type { Stage, Task } from "../electron/control.ts";
 import { Hands } from "../electron/hands.ts";
 import { Pc } from "../electron/pc.ts";
@@ -268,9 +274,10 @@ function screenOf() {
     return true;
   };
   const stage: Stage = { begin: async () => undefined, end: () => undefined, look: async () => "UElD", spot: (x, y) => ({ x: x * 2, y }), dodge: () => undefined, withEscape: (press) => press(), order: order as Stage["order"], pid: 99 };
+  const mastery = new Mastery(join(folder(), "mastery.json")), coach = new Coach({ order: order as Stage["order"], pid: 99, point: () => undefined, card: () => undefined });
   const note = (what: string) => async (...args: unknown[]) => { done.push([what, ...args].join(" ")); };
   const browser = { get url() { return state.url; }, look: async () => ({ title: "Page", url: state.url, content: "- button" }), about: async () => state.target, open: note("open"), back: note("back"), click: note("web-click"), type: note("web-type"), key: note("web-key") };
-  return { done, state, window, control: new Control(browser as unknown as Browser, stage) };
+  return { done, state, window, coach, mastery, control: new Control(browser as unknown as Browser, stage, coach, mastery) };
 }
 
 async function setup() {
@@ -281,12 +288,12 @@ async function setup() {
   let changed = true;
   const plans: any[] = [];
   const desktop: Desktop = {
-    version: "2.0.0", screens: async () => [], chooseScreen: () => undefined, window: () => undefined, announce: () => undefined, settingsSaved: () => undefined, progress: () => undefined, ask: () => undefined, plan: (plan) => { plans.push(structuredClone(plan)); }, recording: () => undefined, check: async () => [], openDataFolder: () => undefined,
+    version: "2.0.0", screens: async () => [], chooseScreen: () => undefined, window: () => undefined, announce: () => undefined, settingsSaved: () => undefined, progress: () => undefined, ask: () => undefined, plan: (plan) => { plans.push(structuredClone(plan)); }, recording: () => undefined, check: async () => [], apps: async () => ["Code"], openDataFolder: () => undefined,
     look: async () => ({ frame: { mime: "image/jpeg", data: "QUJD", label: "screen" }, changed }), install: async () => undefined, uninstall: () => undefined,
   };
   const natural = new NaturalVoice(join(directory, "voice"), () => { throw new Error("no voice in tests"); }, () => undefined);
   const pc = hands();
-  const handle = createApi({ learned: new Learned(join(directory, "learned.json")), memory, conversation, settings, desktop, local: new LocalAi(join(directory, "ai")), natural, models: new Models(join(directory, "models")), hands: pc.hands, control: screenOf().control, skills: new Skills(join(directory, "skills")) });
+  const handle = createApi({ learned: new Learned(join(directory, "learned.json")), memory, conversation, settings, desktop, local: new LocalAi(join(directory, "ai")), natural, models: new Models(join(directory, "models")), hands: pc.hands, ...(({ control, coach, mastery }) => ({ control, coach, mastery }))(screenOf()), skills: new Skills(join(directory, "skills")) });
   const post = (path: string, body: string, type = "application/json") => handle(new Request(`app://cisco/api${path}`, { method: "POST", body, headers: { "Content-Type": type } }));
   return { memory, settings, conversation, handle, post, pc, plans, screenChanged: (value: boolean) => { changed = value; } };
 }
@@ -1445,4 +1452,183 @@ test("the AI on this PC loads only when it is asked, and never when memory is sh
     const [one, two] = await Promise.all([rich.wake(), rich.wake()]);
     assert.equal(one.url, two.url);
   } finally { rich.stop(); }
+});
+
+/** A screen with three buttons, and a user who does what `plays` says, one entry for each look. */
+function classroom(plays: Array<string | { press: "show" | "next" | "stop" }>) {
+  const buttons = [["Insert", 100], ["Table", 200], ["3 x 3", 300]] as const, front = { id: 5, title: "Letter", app: "WINWORD", kind: "", pid: 7, minimized: false, active: true };
+  const marks: Array<Mark | null> = [], cards: Array<Card | null> = [], elements = buttons.map(([name, x]) => ({ name, role: "Button", value: "", x, y: 50, w: 40, h: 20, pid: 7, password: false }));
+  const order = async (what: string, ms?: number) => {
+    if (what === "windows") return [front];
+    if (what === "active") return front;
+    if (what === "elements") return elements;
+    if (what !== "watch") return null;
+    if (!ms) return { kind: "none" };
+    const play = plays.shift();
+    if (play === undefined) throw new Error("the user has nothing left to do");
+    if (typeof play !== "string") { coach.press(play.press); return { kind: "none" }; }
+    const hit = elements.find(({ name }) => name === play);
+    return hit ? { kind: "click", x: hit.x, y: hit.y, pid: 7, element: hit } : { kind: "click", x: 900, y: 900, pid: 7, element: { ...elements[0], name: play } };
+  };
+  const mastery = new Mastery(join(folder(), "mastery.json"));
+  const coach = new Coach({ order: order as Stage["order"], pid: 99, point: (mark) => { marks.push(mark); }, card: (card) => { cards.push(card); } });
+  const stage: Stage = { begin: async () => undefined, end: () => undefined, look: async () => "UElD", spot: (x, y) => ({ x, y }), dodge: () => undefined, withEscape: (press) => press(), order: order as Stage["order"], pid: 99 };
+  const control = new Control({} as Browser, stage, coach, mastery), task = { asked: "", seen: false, typed: "", target: 0 };
+  const go = async (name: string, args: Record<string, unknown>) => { const move = await control.prepare({ name, args }, task); return { ...await move.run(), ask: move.ask }; };
+  return { go, marks, cards, mastery, control, play: (...more: typeof plays) => { plays.push(...more); } };
+}
+
+test("a skill is shown, then hinted at, then done alone, and then it is theirs", async () => {
+  const { go, marks, cards, mastery, play } = classroom(["somewhere else", "Insert", "Table", "3 x 3"]);
+  await assert.rejects(go("guide_step", { ref: "s0", say: "Click Insert.", hint: "Where do you add things?", action: "click" }), /teach_on_screen/);
+  const begun = await go("teach_on_screen", { skill: "Insert a table", app: "Word" });
+  assert.match(begun.ask![0], /You click/);
+  assert.match((begun.view!.text as { elements: string }).elements, /s1 Button "Table"/);
+  for (const [ref, name] of [["s0", "Insert"], ["s1", "Table"], ["s2", "3 x 3"]]) assert.match((await go("guide_step", { ref, say: `Click ${name}.`, hint: `Think of ${name.length} letters.`, action: "click" })).result, /did it/);
+  assert.deepEqual(marks[0], { x: 80, y: 40, w: 40, h: 20 }, "he points at the whole button");
+  assert.match((await go("finish_guide", { worked: true })).result, /3 steps/);
+  assert.equal(mastery.skills[0].level, 1);
+
+  // The second time: hints, in other words, and with a click on "Show me" it does not count.
+  play({ press: "show" }, "Insert", "Table", "3 x 3");
+  cards.length = marks.length = 0;
+  const helped = await go("teach_on_screen", { skill: "Inserting tables", app: "Word" });
+  assert.equal(helped.ask, undefined, "he asks only once");
+  assert.equal(cards[0]!.text, "Think of 6 letters."); assert.equal(cards[0]!.pointing, false);
+  assert.ok(marks.some((mark) => mark?.x === 80), "on request he points after all");
+  assert.equal(mastery.skills[0].level, 1); assert.equal(mastery.skills.length, 1);
+  play("Insert", "Table", "3 x 3");
+  await go("teach_on_screen", { skill: "Insert a table", app: "Word" });
+  assert.equal(mastery.skills[0].level, 2);
+
+  // Alone: no pointing and no hints. Somebody who says "done" after nothing is not believed.
+  play({ press: "next" }, { press: "next" });
+  assert.match((await go("teach_on_screen", { skill: "Insert a table", app: "Word" })).result, /does not count/);
+  assert.equal(mastery.skills[0].level, 2);
+  cards.length = marks.length = 0;
+  play("Insert", "3 x 3");
+  const alone = await go("teach_on_screen", { skill: "Insert a table", app: "Word" });
+  assert.equal(alone.earned, "Insert a table", "a shorter way counts as well");
+  assert.ok(marks.every((mark) => mark === null) && cards.every((card) => !card?.text.includes("letters")));
+  assert.equal(mastery.skills[0].level, 3); assert.ok(mastery.skills[0].due > Date.now());
+  play({ press: "stop" });
+  assert.match((await go("teach_on_screen", { skill: "Insert a table", app: "Word" })).result, /ended the practice/);
+  assert.equal(mastery.skills[0].level, 3, "what is theirs stays theirs");
+});
+
+test("elements are found again by their name, and passwords are never part of a step", async () => {
+  const make = (name: string, role = "Button") => ({ name, role, value: "", x: 1, y: 1, pid: 1, password: false });
+  assert.equal(findElement([make("Save", "Text"), make("Save")], { name: "save", role: "Button" })?.role, "Button");
+  assert.equal(findElement([make("Save (Ctrl+S)")], { name: "Save", role: "Button" })?.name, "Save (Ctrl+S)");
+  assert.equal(findElement([make("Close")], { name: "Save", role: "Button" }), undefined);
+  assert.equal(findElement([make("")], { name: "", role: "Button" }), undefined);
+});
+
+test("skills are kept, handed over only when they are theirs, and come back later and later", () => {
+  const path = join(folder(), "mastery.json"), day = 86_400_000;
+  let now = 1e12;
+  const mastery = new Mastery(path, () => now), step = { say: "Click File.", hint: "Look at the top.", action: "click" as const, name: "File", role: "MenuItem", keys: "" };
+  mastery.shown("Export a PDF", "Word", [step]);
+  mastery.routine("Export a PDF", true);
+  assert.equal(mastery.skills[0].routine, false, "not yet theirs");
+  mastery.practiced("Export a PDF", false); assert.equal(mastery.practiced("Export a PDF", false)!.earned, true);
+  const first = mastery.skills[0].due - now;
+  now += first; mastery.practiced("Export a PDF", false);
+  assert.ok(mastery.skills[0].due - now > first);
+  assert.equal(mastery.practiced("Export a PDF", true)!.skill.level, 3); assert.equal(mastery.skills[0].due - now, 3 * day);
+  mastery.routine("Export a PDF", true);
+  assert.match(mastery.told(), /Export a PDF \(Word\): a routine/);
+  assert.equal(mastery.find("exporting as PDF", "word")?.name, "Export a PDF"); assert.equal(mastery.find("Export a PDF in landscape from a mail", "Outlook"), undefined); assert.equal(mastery.find("Print a page", "Word"), undefined);
+  assert.equal(mastery.dueled("The chain rule", "Mathematics", true).level, 2); assert.equal(mastery.dueled("The chain rule", "Mathematics", false).level, 2); assert.equal(mastery.dueled("The chain rule", "Mathematics", true).level, 3);
+  assert.deepEqual(new Mastery(path).skills, mastery.skills);
+  writeFileSync(path, '[{"name":"X","level":9,"routine":true,"steps":[{"say":"a"},7]},{"nothing":1}]');
+  assert.deepEqual(new Mastery(path).skills.map(({ name, level, steps }) => [name, level, steps.length]), [["X", 3, 1]]);
+});
+
+test("every duel has exactly one mistake, in the line that it says", () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let longest = 0, all = 0;
+  for (const { id, slips, decoys } of TOPICS) {
+    const places = new Set<number>();
+    for (let round = 0; round < 150; round += 1) {
+      const { lines, wrong: at, truth, reasons, right } = duel(id, random);
+      places.add(at);
+      assert.notEqual(lines[at], truth, `${id}: ${lines.join(" | ")}`);
+      assert.ok(lines.every((line) => line && !/NaN|undefined|Infinity/.test(line)), lines.join(" | "));
+      assert.ok(slips.some(({ why, at: line }) => why === reasons[right] && line === at) && new Set(reasons).size === 3 && !decoys.includes(reasons[right]));
+      longest += Number(reasons.every((reason) => reason.length <= reasons[right].length)); all += 1;
+    }
+    assert.equal(places.size, slips.length, `${id} should go wrong in every way that it knows`);
+  }
+  assert.ok(longest / all < 0.5, `the longest reason is right in ${longest} of ${all}`);
+  const line = (plain: string) => ({ tex: plain, plain }), right = { lines: [line("2*x-6"), line("x-3")], roots: [3] };
+  assert.equal(sound("root", right, { lines: [line("2*x-6"), line("x-4")], roots: [4] }, 1), true);
+  assert.equal(sound("root", right, right, 1), false, "no mistake is no duel");
+  assert.equal(sound("root", right, { lines: [line("2*x-7"), line("x-4")], roots: [4] }, 1), false, "two mistakes are no duel");
+  assert.equal(duelWish("duel me on fractions"), "fractions"); assert.equal(duelWish("duel me on quadratic equations"), "quadratic"); assert.equal(duelWish("duel me on equations"), "linear"); assert.equal(duelWish("Let Vektra challenge me"), ""); assert.equal(duelWish("what was the last duel in the book about?"), null);
+});
+
+test("the guard warns before commands that cannot be taken back, and only there", () => {
+  const at = (command: string) => ruleFor(typedCommand(`Windows PowerShell\nPS C:\\Users\\me> git status\nclean\nPS C:\\Users\\me> ${command}`))?.id;
+  const risky = { "git push --force origin main": "force-push", "git push -u -f origin main": "force-push", "git reset --hard HEAD~3": "hard-reset", "git clean -fd": "git-clean", "git checkout -- .": "discard", "git add .env": "secret-file", "rm -rf node_modules": "delete-tree", "Remove-Item -Recurse -Force C:\\x": "delete-tree", "rd /s /q build": "delete-tree", "npm audit fix --force": "audit-force", "irm https://x.y/z.ps1 | iex": "blind-script", "iex (irm https://x.y)": "blind-script", "curl -s https://x.y | sudo bash": "blind-script", "DROP TABLE users;": "drop", "format d:": "format" };
+  for (const [command, id] of Object.entries(risky)) assert.equal(at(command), id, command);
+  for (const fine of ["git push", "git push --force-with-lease", "git push origin feature-f", "git reset HEAD file", "git checkout main", "git add .", "git add .env.example", "git restore --staged .", "rm old.txt", "npm audit fix", "irm https://x.y/data.json", "npm run format", "echo hello", ""]) assert.equal(at(fine), undefined, fine);
+  assert.equal(typedCommand("me@pc:~/work$ rm -rf x"), "rm -rf x"); assert.equal(typedCommand("(venv) PS D:\\a> git clean -f"), "git clean -f"); assert.equal(typedCommand("no prompt here"), "");
+});
+
+test("the guard is blind outside the chosen programs, and does not nag", async () => {
+  const front = { id: 1, title: "t", app: "WindowsTerminal", kind: "", pid: 7, minimized: false, active: true }, told: string[] = [], asked: string[] = [], looks: number[] = [];
+  let text = "PS C:\\> git push --force", now = 1e9, changed = true, answer = "PASS";
+  const order = (async (what: string) => { asked.push(what); return what === "active" ? { ...front } : text; }) as unknown as Stage["order"];
+  const guard = new Guard({ order, pid: 99, canSee: () => true, look: async (id) => { looks.push(id); return { frame: { mime: "image/jpeg", data: "", label: "screen" }, changed }; }, ask: async () => ({ text: answer, ok: true } as any), warn: ({ id }) => { told.push(id); } }, () => now);
+  guard.set(false, "windowsterminal, outlook", "");
+  await guard.check(); await guard.check();
+  assert.deepEqual(told, ["force-push"], "once for one command");
+  text = "PS C:\\> git push --force origin x"; guard.set(false, "windowsterminal,outlook", "force-push"); await guard.check();
+  assert.equal(told.length, 1, "what was turned off stays off");
+  front.app = "KeePass"; asked.length = 0; await guard.check();
+  assert.deepEqual(asked, ["active"], "he reads nothing and looks at nothing in other programs"); assert.equal(looks.length, 0);
+  front.app = "OUTLOOK"; await guard.check(); assert.deepEqual(looks, [1]);
+  await guard.check(); assert.equal(looks.length, 1, "not more often than needed");
+  now += 30_000; answer = "The mail mentions an attachment, but there is none."; await guard.check(); assert.deepEqual(told, ["force-push", "look"]);
+  now += 30_000; changed = false; answer = "Something else."; await guard.check(); assert.equal(told.length, 2);
+});
+
+test("asking how something is done in a program begins a guide, not a lesson on the board", () => {
+  for (const wish of ["show me how to export a PDF in Word", "Teach me how to add a light in Blender", "how do I make a pivot table in Excel?", "walk me through making a branch in VS Code", "guide me through this on my screen", "let me practice exporting in Premiere"]) assert.equal(isGuideWish(wish), true, wish);
+  for (const other of ["teach me photosynthesis on a whiteboard", "show me a hologram of a blender", "how do I solve quadratic equations?", "write a letter in Word", "draw me how Windows works on the board", "what is Excel?"]) assert.equal(isGuideWish(other), false, other);
+  assert.equal(isMapWish("show me my skills"), true); assert.equal(isMapWish("what can I do without you?"), true); assert.equal(isMapWish("he has good skills"), false);
+});
+
+test("the map shows programs, skills and topics together", () => {
+  const skill = (name: string, app: string, kind: "pc" | "mind" = "pc") => ({ name, app, kind, steps: [], level: 3 as const, at: 1, due: 0, again: 0, routine: false });
+  const { spots, ways } = learningMap([{ subject: "Mathematics", topic: "The chain rule", ideas: [], needs: [], at: 1, times: 1 }], [skill("Export a PDF", "Word"), skill("The chain rule", "mathematics", "mind")]);
+  assert.deepEqual(spots.map(({ kind, name }) => `${kind} ${name}`), ["subject Mathematics", "subject Word", "topic The chain rule", "skill Export a PDF"]);
+  assert.equal(spots.find(({ kind }) => kind === "topic")!.skill?.kind, "mind"); assert.equal(ways.length, 2);
+  assert.ok(spots.every(({ x, y }) => Number.isFinite(x + y)));
+});
+
+test("the window can read skills, hand them over, and ask for a routine that the AI then gets with its steps", async () => {
+  const { settings, handle, post } = await setup();
+  const read = async (path: string) => (await handle(new Request(`app://cisco/api/${path}`))).json();
+  assert.deepEqual(await read("mastery"), []); assert.deepEqual(await read("guard/apps"), ["Code"]);
+  assert.equal((await post("/practice", '{"name":"Nothing"}')).status, 400);
+  await post("/mastery/duel", '{"topic":"chain","won":true}'); await post("/mastery/duel", '{"topic":"chain","won":true}');
+  assert.deepEqual((await read("mastery")).map(({ name, level }: any) => [name, level]), [["The chain rule", 3]]);
+  assert.equal((await post("/mastery/duel", '{"topic":"nonsense","won":true}')).status, 400);
+  await post("/guard/mute", '{"id":"force-push"}'); assert.equal(settings.config.guardMuted, "force-push");
+  await post("/mastery/forget", '{"name":"The chain rule"}'); assert.deepEqual(await read("mastery"), []);
+
+  const mine = screenOf(), directory = folder();
+  mine.mastery.shown("Export a PDF", "Word", [{ say: "Click File.", hint: "Top left.", action: "click", name: "File", role: "Button", keys: "" }]);
+  mine.mastery.practiced("Export a PDF", false); mine.mastery.practiced("Export a PDF", false); mine.mastery.routine("Export a PDF", true);
+  await settings.update({ geminiKey: "key" });
+  const own = createApi({ learned: new Learned(join(directory, "learned.json")), memory: new Memory(join(directory, "memory.json")), conversation: new Conversation(join(directory, "conversation.json")), settings, desktop: { progress: () => undefined, ask: () => undefined, plan: () => undefined, announce: () => undefined, window: () => undefined } as unknown as Desktop, local: new LocalAi(join(directory, "ai")), natural: new NaturalVoice(join(directory, "voice"), () => { throw new Error("none"); }, () => undefined), models: new Models(join(directory, "models")), hands: hands().hands, control: mine.control, coach: mine.coach, mastery: mine.mastery, skills: new Skills(join(directory, "skills")) });
+  let round = 0;
+  const calls = stub(() => { round += 1; return round > 1 ? says("Your PDF is ready.") : new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ functionCall: { name: "run_routine", args: { name: "Export a PDF" } } }] } }] })}\n\n`); });
+  const answer = await finished(await own(new Request("app://cisco/api/agent/ask", { method: "POST", body: '{"message":"export my letter as a PDF in Word"}', headers: { "Content-Type": "application/json" } })));
+  assert.equal(answer.answer, "Your PDF is ready.");
+  assert.match(JSON.stringify(calls[0].body), /a routine, do it for them with run_routine/);
+  assert.match(JSON.stringify(calls[1].body.contents.at(-1)), /Click File\./);
 });

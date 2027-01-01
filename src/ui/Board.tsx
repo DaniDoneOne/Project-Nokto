@@ -74,7 +74,7 @@ function cursorOf(kit: Kit, zoom: number): string {
  * NOKTO's board: a page without an end. He draws on it with light while he talks, and the view follows his hand until you
  * move it yourself. You can draw, write, mark and erase on it too.
  */
-export default function Board({ ref, busy, sources, onSave, onTeach, onClose }: { ref: Ref<BoardHandle>; busy: boolean; sources: Array<{ title: string; url: string }>; onSave: () => void; onTeach: (wish: string) => void; onClose: () => void }) {
+export default function Board({ ref, busy, sources, onSave, onTeach, onDuel, onPractice, onDo, onClose }: { onDuel: (topic: string) => void; onPractice: (skill: string) => void; onDo: (wish: string) => void; ref: Ref<BoardHandle>; busy: boolean; sources: Array<{ title: string; url: string }>; onSave: () => void; onTeach: (wish: string) => void; onClose: () => void }) {
   const page = useRef<HTMLDivElement>(null), base = useRef<HTMLCanvasElement>(null), live = useRef<HTMLCanvasElement>(null), paper = useRef<HTMLTextAreaElement>(null);
   const [kit, setKit] = useState<Kit>(() => ({ ...KIT, ...load(TOOLBOX, {}) }));
   const change = (part: Partial<Kit>) => setKit((now) => { const next = { ...now, ...part }; save(TOOLBOX, next); return next; });
@@ -509,7 +509,7 @@ export default function Board({ ref, busy, sources, onSave, onTeach, onClose }: 
               <output>{Number(dial.value.toPrecision(3))} {unitOf(isSim(stroke) ? stroke.of : undefined, dial.name)}</output></label>
           ))}</div>;
         })}
-        {mapped && <LearningMap onTeach={onTeach} onClose={() => setMapped(false)} />}
+        {mapped && <LearningMap onTeach={onTeach} onDuel={onDuel} onPractice={onPractice} onDo={onDo} onClose={() => setMapped(false)} />}
         {note && <p className="board-note" role="status">{note}</p>}
         {sources.length > 0 && <p className="board-sources">From {sources.map(({ title, url }, index) => <span key={url}>{index > 0 && ", "}<a href={url} target="_blank" rel="noreferrer">{title}</a></span>)}</p>}
         {!follow && <button className="quiet board-follow" onClick={() => { setFollow(true); now.aim = fit(around(now.items.slice(-6).map(({ look }) => look.box))); }}>{busy ? "Follow NOKTO’s hand" : "Back to NOKTO’s last drawing"}</button>}

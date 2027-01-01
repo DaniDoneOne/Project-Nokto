@@ -3,14 +3,19 @@
  * alone and what needs a yes. The user can stop everything at any moment.
  */
 import type { Browser } from "./browser.ts";
+import { markOf } from "./coach.ts";
+import type { Coach, Mark } from "./coach.ts";
 import { isAtHome, isKnown } from "./hands.ts";
+import { CODES, keyCodes } from "./keys.ts";
+import { stepOf } from "./mastery.ts";
+import type { Mastery } from "./mastery.ts";
 import type { Call } from "./hands.ts";
 import type { Element, Order, Window } from "./pc.ts";
 
 /** What only the desktop can do. Tests replace it. */
 export type Stage = {
-  /** Clears the way: NOKTO's window gives up the screen, and the Esc key stops him. */
-  begin: () => Promise<void>;
+  /** Clears the way: NOKTO's window gives up the screen, and the Esc key stops him. With `guide` the user works, so Esc stays theirs. */
+  begin: (guide?: boolean) => Promise<void>;
   /** The work is over. `said` is the last thing NOKTO said, for the small window. */
   end: (said: string) => void;
   /** A JPEG of the screen, as base64. */
@@ -36,7 +41,7 @@ export type Task = {
   target: number;
 };
 export type View = { text: unknown; picture?: string };
-export type Move = { ask?: string[]; say: string; run: () => Promise<{ result: string; view?: View }> };
+export type Move = { ask?: string[]; say: string; run: () => Promise<{ result: string; view?: View; /** A skill that has just become theirs. */ earned?: string }> };
 
 const text = (description: string) => ({ type: "STRING", description });
 const flag = (description: string) => ({ type: "BOOLEAN", description });
@@ -56,9 +61,13 @@ export const CONTROLS = [
   tool("screen_keys", "Presses keys together, such as ctrl+s, alt+tab, win, enter, volumeup, volumemute, playpause. Returns the screen afterwards.", { keys: text("The keys, joined with +."), final: FINAL }, ["keys"]),
   tool("screen_scroll", "Turns the mouse wheel over a position. Returns the screen afterwards.", { x: number("0 to 1000."), y: number("0 to 1000."), steps: number("Below 0 scrolls down, above 0 up. 3 is about a third of a page.") }, ["x", "y", "steps"]),
   tool("use_window", "Brings a window to the front, or minimizes, maximizes or closes it.", { title: text("A part of its title or the name of its program."), action: { type: "STRING", enum: ["focus", "minimize", "maximize", "close"] } }, ["title", "action"]),
+  tool("teach_on_screen", "Starts to show the user how THEY do something in a program, in their own real window: you point, they click. Use it when they ask how something is done, or want to learn or practice it. Returns the screen, or the result when they already knew it. To do it for them, use the other tools instead.", { skill: text("What they learn, short and general, such as: Export a PDF. Use exactly the name from the list of skills if it is there."), app: text("The program, such as Word.") }, ["skill", "app"]),
+  tool("guide_step", "Points at one thing on the screen and waits until the user has done it. Returns the screen afterwards.", { ref: text("The ref of the element from the latest view, for example s12. Better than a position."), x: number("0 to 1000, when it has no ref."), y: number("0 to 1000."), say: text("What to do and why, in one short sentence: Click Insert, that is where everything lives that you can add."), hint: text("For the next time: a nudge that does not name the button, such as: Where would you find things that you can add?"), action: { type: "STRING", enum: ["click", "type", "keys", "other"], description: "What they do there. Use other when it cannot be seen, such as drawing or choosing something themselves." }, keys: text("For keys: the keys, such as ctrl+s.") }, ["say", "hint", "action"]),
+  tool("finish_guide", "Ends the guide after the last step.", { worked: flag("True when you have seen on the screen that they reached the goal.") }, ["worked"]),
   tool("wait", "Waits, for example until a program has started.", { seconds: number("1 to 15.") }, ["seconds"]),
 ];
 const NAMES = new Set(CONTROLS.map(({ name }) => name));
+const GUIDES = new Set(["teach_on_screen", "guide_step", "finish_guide"]);
 export const isControl = (name: string) => NAMES.has(name);
 
 /** Words on buttons that cannot be taken back, in English and Malay. */
@@ -71,20 +80,6 @@ const STARTS = /^(?:searchhost|searchapp|startmenuexperiencehost|shellexperience
 const SECRETS = /1password|keepass|bitwarden|lastpass|dashlane|credentialuibroker|logonui|consent/i;
 /** Here Enter is only a new line. */
 const EDITORS = /^(?:notepad(?:\+\+)?|winword|wordpad|write|code|onenote|soffice(?:\.bin)?|excel|powerpnt|obsidian)$/i;
-
-const CODES: Record<string, number> = {
-  ctrl: 17, control: 17, shift: 16, alt: 18, win: 91, windows: 91, enter: 13, return: 13, tab: 9, esc: 27, escape: 27, space: 32, backspace: 8, delete: 46, del: 46, insert: 45, home: 36, end: 35, pageup: 33, pagedown: 34,
-  left: 37, up: 38, right: 39, down: 40, printscreen: 44, volumemute: 173, volumedown: 174, volumeup: 175, nexttrack: 176, previoustrack: 177, stop: 178, playpause: 179, "+": 187, "-": 189, ",": 188, ".": 190, "/": 191,
-};
-/** "ctrl+s" as Windows key codes. */
-export function keyCodes(keys: string): number[] {
-  const names = keys.toLowerCase().replace(/\s+/g, "").replace(/\+\+$/, "+plus").split("+").map((name) => (name === "plus" ? "+" : name));
-  return names.map((name) => {
-    const code = CODES[name] ?? (/^[a-z\d]$/.test(name) ? name.toUpperCase().charCodeAt(0) : /^f(?:[1-9]|1[0-2])$/.test(name) ? 111 + Number(name.slice(1)) : 0);
-    if (!code) throw new Error(`There is no key called ${name}.`);
-    return code;
-  });
-}
 
 /** Titles of videos and articles contain such words as well, so a long link does not count. */
 const isRisky = (name: string, role: string) => RISKY.test(name) && !(/^(?:a|link|hyperlink|listitem|text|dataitem)$/i.test(role) && name.split(/\s+/).length > 5);
@@ -99,11 +94,15 @@ export class Control {
   /** The user has let NOKTO use the mouse and keyboard. Lasts until NOKTO closes. */
   #allowed = false;
   #busy = false;
+  /** They have let NOKTO look at the screen while he guides them. */
+  #sees = false;
   #elements: Element[] = [];
-  constructor(browser: Browser, stage: Stage) { this.#browser = browser; this.#stage = stage; }
+  #coach: Coach;
+  #mastery: Mastery;
+  constructor(browser: Browser, stage: Stage, coach: Coach, mastery: Mastery) { this.#browser = browser; this.#stage = stage; this.#coach = coach; this.#mastery = mastery; }
 
   /** Gives the screen back. Does nothing when it was not needed. */
-  end(said: string) { if (this.#busy) { this.#busy = false; this.#stage.end(said); } }
+  end(said: string) { if (this.#busy) { this.#coach.end(); this.#busy = false; this.#stage.end(said); } }
 
   async #page(): Promise<View> { return { text: await this.#browser.look() }; }
   async #screen(task: Task): Promise<View> {
@@ -135,11 +134,55 @@ export class Control {
   async prepare({ name, args }: Call, task: Task): Promise<Move> {
     if (name === "wait") { const seconds = Math.max(1, Math.min(15, Number(args.seconds) || 2)); return { say: "Waiting", run: async () => { await pause(seconds * 1000); return { result: "Done waiting. Look again." }; } }; }
     this.#busy = true;
+    if (GUIDES.has(name)) { await this.#stage.begin(true); return this.#guide(name, args, task); }
     await this.#stage.begin();
     if (name.startsWith("browser_")) return this.#web(name, args, task);
     const move = await this.#pc(name, args, task);
     if (this.#allowed) return move;
     return { ...move, ask: ["Let NOKTO see your screen and use your mouse and keyboard until you close him? Esc stops him at any time.", ...(move.ask ?? [])], run: () => { this.#allowed = true; return move.run(); } };
+  }
+
+  /** Here the user has the mouse. NOKTO looks, points and waits. */
+  async #guide(name: string, args: Record<string, unknown>, task: Task): Promise<Move> {
+    const coach = this.#coach, mastery = this.#mastery, { lesson } = coach;
+    if (name === "teach_on_screen") {
+      const wish = say(args.skill, "skill", 80).trim(), app = typeof args.app === "string" ? args.app.trim().slice(0, 40) : "", known = mastery.find(wish, app);
+      const ask = this.#allowed || this.#sees ? undefined : ["Let NOKTO see your screen while he guides you, until you close him? He only points. You click."];
+      if (known?.steps.length && known.level > 0) return { say: `Practicing: ${known.name}`, ask, run: async () => {
+        this.#sees = true;
+        const { finished, helped, proven } = await coach.practice(known.name, known.app, known.steps, known.level >= 2);
+        if (!finished) return { result: "The user ended the practice before the last step. Say one friendly sentence, and do not go on." };
+        if (!proven) return { result: "The user says that it is done, but you have not seen most of the steps, so it does not count. Say so kindly in one sentence." };
+        const { skill, earned } = mastery.practiced(known.name, helped)!;
+        return { earned: earned ? skill.name : undefined, result: earned ? "They did it completely alone. This skill is theirs now. Be glad with them in one short sentence." : helped ? "They did it with your help. Next time they try the same again. Say one encouraging sentence." : skill.level === 3 ? "They still can do it alone. Say so in one short sentence." : "They did it with hints only. Next time they do it alone. Say so in one short sentence." };
+      } };
+      return { say: `Showing how: ${wish}`, ask, run: async () => {
+        this.#sees = true;
+        coach.begin(known?.name ?? wish, known?.app ?? (app || "This PC"));
+        return { result: "The guide has begun. Call guide_step for the first thing that they have to do now. If the program is not open, open it with open_item first. One small step at a time, and always look at the new view before the next. When they have reached the goal, call finish_guide.", view: await this.#screen(task) };
+      } };
+    }
+    if (!lesson) throw new Error("No guide is running. Call teach_on_screen first.");
+    if (name === "finish_guide") return { say: "Finishing", run: async () => {
+      const { skill, app, steps } = lesson;
+      coach.end();
+      if (args.worked !== true || !steps.length) return { result: "Nothing was noted. Tell the user in one sentence what was in the way." };
+      mastery.shown(skill, app, steps);
+      return { result: `Noted. They have done it once, with ${steps.length} steps. Say in one or two short sentences what they just did, and that next time they only get hints.` };
+    } };
+    const known = args.ref === undefined ? undefined : this.#elements[Number(String(args.ref).replace(/^s/, ""))];
+    if (args.ref !== undefined && !known) throw new Error("That element is not in the latest view. Look at the screen again.");
+    const placed = [args.x, args.y].every((value) => typeof value === "number" && value >= 0 && value <= 1000);
+    const step = stepOf({ ...args, name: known?.password ? "" : known?.name, role: known?.role });
+    if (!step) throw new Error("Say what the user should do.");
+    if (step.action === "click" && !known && !placed) throw new Error("Give a ref, or x and y from 0 to 1000.");
+    if (step.action === "keys") keyCodes(step.keys);
+    const mark: Mark | null = known ? markOf(known) : placed ? markOf(this.#stage.spot(args.x as number, args.y as number)) : null;
+    return { say: step.say, run: async () => {
+      const how = await coach.step(step, mark);
+      if (how === "stop") return { result: "The user ended the guide. Do not go on. Say one friendly sentence." };
+      return { result: how === "done" ? "They did it. This is the screen now. If it went wrong, help them back with the next step." : "They pressed Next. Look whether it is really done.", view: await this.#screen(task) };
+    } };
   }
 
   async #web(name: string, args: Record<string, unknown>, task: Task): Promise<Move> {

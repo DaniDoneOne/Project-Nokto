@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 
 public static class NoktoEyes
 {
@@ -28,12 +29,24 @@ public static class NoktoEyes
         string value = facts.IsPassword ? "" : element.GetCachedPropertyValue(ValuePattern.ValueProperty) as string;
         return "{\"name\":" + NoktoPc.Quote(Short(facts.Name)) + ",\"role\":" + NoktoPc.Quote(facts.ControlType.ProgrammaticName.Replace("ControlType.", "")) + ",\"value\":" + NoktoPc.Quote(Short(value))
             + ",\"x\":" + (there ? (int)(area.X + area.Width / 2) : -1) + ",\"y\":" + (there ? (int)(area.Y + area.Height / 2) : -1)
-            + ",\"pid\":" + facts.ProcessId + ",\"password\":" + (facts.IsPassword ? "true" : "false") + "}";
+            + ",\"w\":" + (there ? (int)area.Width : 0) + ",\"h\":" + (there ? (int)area.Height : 0) + ",\"pid\":" + facts.ProcessId + ",\"password\":" + (facts.IsPassword ? "true" : "false") + "}";
     }
     static string Short(string text) { return text == null ? "" : text.Length > 160 ? text.Substring(0, 160) : text; }
 
+    /// <summary>What can be read in the field or console in front, without passwords. Only its end, because that is where somebody types.</summary>
+    static string Written()
+    {
+        AutomationElement at = AutomationElement.FocusedElement;
+        object pattern;
+        if (at == null || at.Current.IsPassword || !at.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return "";
+        System.Text.StringBuilder text = new System.Text.StringBuilder();
+        foreach (TextPatternRange range in ((TextPattern)pattern).GetVisibleRanges()) text.Append(range.GetText(8000)).Append('\n');
+        return text.Length > 3000 ? text.ToString(text.Length - 3000, 3000) : text.ToString();
+    }
+
     static string Look(string what, int x, int y)
     {
+        if (what == "text") return NoktoPc.Quote(Written());
         using (Facts().Activate())
         {
             if (what == "focused") { AutomationElement focused = AutomationElement.FocusedElement; return focused == null ? "null" : Describe(focused); }

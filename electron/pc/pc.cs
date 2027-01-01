@@ -19,6 +19,9 @@ public static class NoktoPc
 
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Spot spot);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int which);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
@@ -136,6 +139,44 @@ public static class NoktoPc
         if (GetForegroundWindow() != window) { Hold("255"); SetForegroundWindow(window); }
     }
 
+    static bool held;
+    static bool Down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
+    /// <summary>Whether any letter, digit or sign is being typed. Nobody hears which one.</summary>
+    static bool Typing()
+    {
+        for (int key = 0x30; key <= 0xE2; key += 1)
+            if ((key <= 0x5A || (key >= 0x60 && key <= 0x6F) || key >= 0xBA) && (key < 0xC1 || key > 0xDA) && Down(key)) return true;
+        return Down(0x20) || Down(0x08);
+    }
+    /// <summary>Waits a short time for what a guide has asked the user to do. Runs only while a guide is on the screen.</summary>
+    static string Watch(int ms, string what)
+    {
+        // The left button, or the right one for people who have them swapped.
+        int button = GetSystemMetrics(23) != 0 ? 2 : 1, end = Environment.TickCount + ms;
+        List<int> keys = new List<int>();
+        if (what != "typing") foreach (string code in what.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) keys.Add(int.Parse(code));
+        do
+        {
+            short state = GetAsyncKeyState(button);
+            bool down = (state & 0x8000) != 0, pressed = (state & 1) != 0 || (down && !held);
+            held = down;
+            if (pressed && ms > 0)
+            {
+                Spot spot;
+                GetCursorPos(out spot);
+                uint process;
+                GetWindowThreadProcessId(GetAncestor(WindowFromPoint(spot), 2), out process);
+                string element = "null";
+                try { if (Eyes != null) element = Eyes("element", spot.X, spot.Y); } catch (Exception) { }
+                return "{\"kind\":\"click\",\"x\":" + spot.X + ",\"y\":" + spot.Y + ",\"pid\":" + process + ",\"element\":" + element + "}";
+            }
+            if (keys.Count > 0 && keys.TrueForAll(Down)) return "{\"kind\":\"keys\"}";
+            if (what == "typing" && Typing()) { Thread.Sleep(60); return "{\"kind\":\"typed\"}"; }
+            if (ms > 0) Thread.Sleep(12);
+        } while (Environment.TickCount - end < 0);
+        return "{\"kind\":\"none\"}";
+    }
+
     static string Do(string[] order)
     {
         // Positions are real pixels, whatever the scaling of the screen.
@@ -150,6 +191,8 @@ public static class NoktoPc
             case "type": Type(order[2]); return "true";
             case "keys": Hold(order[2]); return "true";
             case "window": Show(new IntPtr(long.Parse(order[2])), order[3]); return "true";
+            case "watch": return Watch(int.Parse(order[2]), order.Length > 3 ? order[3] : "");
+            case "text": return Eyes == null ? "\"\"" : Eyes("text", 0, 0);
             case "elements": return Eyes == null ? "[]" : Eyes("elements", 0, 0);
             case "focused": return Eyes == null ? "null" : Eyes("focused", 0, 0);
             case "element": return Eyes == null ? "null" : Eyes("element", int.Parse(order[2]), int.Parse(order[3]));

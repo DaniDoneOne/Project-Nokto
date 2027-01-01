@@ -1,12 +1,14 @@
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { post, stream } from "./api";
+import { coaching, post, stream } from "./api";
 import type { Answer, Settings } from "./api";
 import { isHologramIntent } from "./hologram";
 import { invited } from "./hud/duo";
 import { boardWish } from "./board";
-import { isDemoIntent, isPcTask, isResearchIntent, recordWish, uiCommand, visionIntent } from "./hud/intents";
+import { duelWish } from "./duel";
+import { Coaching, Warning } from "./ui/Coaching";
+import { isDemoIntent, isGuideWish, isPcTask, isResearchIntent, recordWish, uiCommand, visionIntent } from "./hud/intents";
 import { spoken } from "./hud/useSpeech";
 import Core from "./scene/Core";
 import { bodyOf } from "./themes";
@@ -70,8 +72,8 @@ export default function Companion({ initial }: { initial: Settings }) {
       try { await post("record", { start: true, title: guide === "Guide" ? `Guide ${new Date().toLocaleDateString([], { day: "numeric", month: "long" })}` : guide }); nokto.say("I am watching. Press Finish when you are done."); } catch (error) { nokto.say((error as Error).message); }
       return;
     }
-    const task = isPcTask(prompt);
-    if (boardWish(prompt) !== null || uiCommand(prompt) || (!task && (isDemoIntent(prompt) || isResearchIntent(prompt) || isHologramIntent(prompt) || invited(prompt)))) { dashboard(prompt); return; }
+    const show = isGuideWish(prompt), task = show || isPcTask(prompt);
+    if (duelWish(prompt) !== null || (!show && boardWish(prompt) !== null) || uiCommand(prompt) || (!task && (isDemoIntent(prompt) || isResearchIntent(prompt) || isHologramIntent(prompt) || invited(prompt)))) { dashboard(prompt); return; }
     const vision = task ? null : visionIntent(prompt);
     if (vision?.camera) { dashboard(prompt); return; }
     setAsked(prompt);
@@ -157,7 +159,9 @@ export default function Companion({ initial }: { initial: Settings }) {
   const problem = mic.error || (mic.silent ? "No sound is coming from this microphone. Choose another in Settings, Voice." : "");
   const line = problem || nokto.caption;
   const waiting = voice === "thinking" && (!line || settings.speak);
-  const bubble = usePresence(waiting || (line && !faded) ? line : null, 260);
+  // While he guides, his card says everything.
+  const guided = coaching.use() !== null;
+  const bubble = usePresence((waiting || (line && !faded)) && !guided ? line : null, 260);
   const chat = usePresence(chatting ? true : null, 260);
   const question = usePresence((mic.enabled && voice !== "speaking" && nokto.heard) || (waiting && asked) || null, 260);
   const spokenNow = voice === "speaking" && settings.speak && !problem;
@@ -175,6 +179,8 @@ export default function Companion({ initial }: { initial: Settings }) {
         <PlanList />
         <Recording onStop={() => void finishRecord()} />
         <Doing />
+        <Coaching />
+        <Warning />
         <Approval />
         <MadeFiles files={files} onClose={() => setFiles([])} />
         {chat.shown && (

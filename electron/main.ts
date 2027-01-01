@@ -9,7 +9,12 @@ import { pathToFileURL } from "node:url";
 import { createApi } from "./api.ts";
 import type { Desktop } from "./api.ts";
 import { Browser } from "./browser.ts";
+import { ask, canSee } from "./agent.ts";
+import { Coach } from "./coach.ts";
+import type { Card, Mark } from "./coach.ts";
 import { Control } from "./control.ts";
+import { Guard } from "./guard.ts";
+import { Mastery } from "./mastery.ts";
 import type { Stage } from "./control.ts";
 import { Hands } from "./hands.ts";
 import type { Program, Shell } from "./hands.ts";
@@ -42,6 +47,7 @@ app.commandLine.appendSwitch("force_high_performance_gpu");
 let settings: Settings;
 let local: LocalAi;
 let natural: NaturalVoice;
+let guard: Guard;
 let dashboard: BrowserWindow | null = null;
 let companion: BrowserWindow | null = null;
 let chosenScreen = "";
@@ -169,6 +175,9 @@ function windowAction(action: string, body: Record<string, unknown>) {
   else if (action === "drag-start" || action === "drag-end") drag(action === "drag-start");
   // Clicks go through the empty parts of the companion's window to whatever is behind it. Linux cannot report the pointer then.
   else if (action === "solid" && process.platform !== "linux") companion?.setIgnoreMouseEvents(body.on !== true, { forward: true });
+  // The frame is ready to draw, and may have missed the first place.
+  else if (action === "pointing") command(pointer, "point", latest);
+  else if (action === "warned") { if (dashboard && !dashboard.isMinimized() && !working) hideCompanion(); }
   else if (action === "minimize") dashboard?.minimize();
   else if (action === "fullscreen" && dashboard) {
     const fullscreen = !dashboard.isFullScreen();
@@ -195,6 +204,7 @@ function applySettings() {
     });
   }
   if (!wanted) hideCompanion();
+  guard.set(settings.config.guard, settings.config.guardApps, settings.config.guardMuted);
   if (brain === "gemini") local.stop(); else if (brain === "local") void local.start();
 }
 
@@ -204,6 +214,7 @@ async function look() {
   const display = watched = companion?.isVisible() ? screen.getDisplayMatching(companion.getBounds()) : screen.getPrimaryDisplay();
   // Leave the companion itself out of the picture, only for the moment it is taken.
   companion?.setContentProtection(true);
+  if (pointer && !pointer.isDestroyed()) pointer.hide();
   await new Promise((resolve) => setTimeout(resolve, 80));
   let image: NativeImage | undefined;
   try {
@@ -226,11 +237,13 @@ async function look() {
 let pc: Pc;
 let working = false;
 const stopKey = (on: boolean) => { if (on) globalShortcut.register("Escape", () => windowAction("stop", {})); else globalShortcut.unregister("Escape"); };
+/** While a guide runs, a click on NOKTO's buttons must not close the menu that the user has just opened elsewhere. */
+const quiet = () => { companion?.setFocusable(false); companion?.blur(); };
 const stage: Stage = {
-  begin: async () => {
-    if (working) return;
+  begin: async (guide) => {
+    if (working) { if (guide) { stopKey(false); quiet(); } return; }
     working = true;
-    stopKey(true);
+    if (!guide) stopKey(true);
     const inTheWay = dashboard && !dashboard.isMinimized();
     if (inTheWay) dashboard!.minimize();
     const fresh = !companion;
@@ -238,10 +251,12 @@ const stage: Stage = {
     // Questions go to the small window from now on, so it has to be ready.
     if (fresh) await new Promise<void>((resolve) => { companion?.webContents.once("did-finish-load", () => setTimeout(resolve, 1200)); setTimeout(resolve, 8000); });
     else if (inTheWay) await new Promise((resolve) => setTimeout(resolve, 500));
+    if (guide) quiet();
   },
   end: (said) => {
     working = false;
     stopKey(false);
+    companion?.setFocusable(true);
     if (!companion?.isVisible()) return;
     if (said) command(companion, "said", said);
     if (!settings.config.companion) setTimeout(() => { if (!working && !settings.config.companion) hideCompanion(); }, 12000);
@@ -264,6 +279,46 @@ const stage: Stage = {
   order: (what, ...args) => pc.order(what, ...args),
   pid: process.pid,
 };
+
+/** The frame of cubes that NOKTO puts around what he points at. It covers the screen, lets every click through, and is there only while he points. */
+let pointer: BrowserWindow | null = null;
+function point(mark: Mark | null) {
+  if (!mark) { if (pointer && !pointer.isDestroyed()) { command(pointer, "point", "null"); pointer.hide(); } return; }
+  stage.dodge({ x: mark.x + mark.w / 2, y: mark.y + mark.h / 2 });
+  const real = { x: Math.round(mark.x), y: Math.round(mark.y), width: Math.round(mark.w), height: Math.round(mark.h) }, rect = process.platform === "win32" ? screen.screenToDipRect(null, real) : real;
+  const { bounds } = screen.getDisplayMatching(rect), from = companion?.isVisible() ? companion.getBounds() : null;
+  const text = JSON.stringify({ x: rect.x - bounds.x, y: rect.y - bounds.y, w: rect.width, h: rect.height, from: from && { x: from.x + from.width / 2 - bounds.x, y: from.y + from.height - 70 - bounds.y } });
+  if (!pointer || pointer.isDestroyed()) {
+    pointer = new BrowserWindow({ ...bounds, show: false, title: "NOKTO pointer", frame: false, transparent: true, backgroundColor: "#00000000", hasShadow: false, resizable: false, movable: false, focusable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, webPreferences });
+    harden(pointer);
+    pointer.setIgnoreMouseEvents(true);
+    pointer.setAlwaysOnTop(true, "screen-saver");
+    void pointer.loadURL(`${ORIGIN}/?pointer`);
+  }
+  latest = text;
+  pointer.setBounds(bounds);
+  pointer.showInactive();
+  // The small window has the buttons, so it stays above the frame.
+  companion?.moveTop();
+  command(pointer, "point", text);
+}
+let latest = "null";
+function showCard(card: Card | null) {
+  for (const window of [dashboard, companion]) command(window, "coach", JSON.stringify(card));
+  if (!card && pointer && !pointer.isDestroyed()) { pointer.destroy(); pointer = null; }
+}
+
+/** One window alone, for the guard. */
+const seenWindows = new Map<number, Buffer>();
+async function lookAt(id: number) {
+  const sources = await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 1400, height: 1000 } }), image = sources.find((source) => source.id.startsWith(`window:${id}:`))?.thumbnail;
+  if (!image || image.isEmpty()) throw new Error("That window could not be captured.");
+  const small = image.resize({ width: 48, height: 34 }).toBitmap(), previous = seenWindows.get(id);
+  seenWindows.clear();
+  seenWindows.set(id, small);
+  const difference = previous?.length === small.length ? small.reduce((sum, value, index) => sum + Math.abs(value - previous[index]), 0) / small.length : 255;
+  return { frame: { mime: "image/jpeg", data: image.toJPEG(75).toString("base64"), label: "screen" }, changed: difference > 2 };
+}
 
 /** Start a program that outlives NOKTO, then quit so it can replace or remove the app's files. */
 function handOver(program: string, args: string[]) {
@@ -311,6 +366,7 @@ const desktop: Desktop = {
     });
     return results;
   },
+  apps: async () => [...new Set((await pc.order("windows")).filter(({ pid }) => pid !== process.pid).map(({ app }) => app).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
   settingsSaved: applySettings,
   openDataFolder: () => { void shell.openPath(app.getPath("userData")); },
   install: async (release, onProgress) => {
@@ -381,7 +437,12 @@ else {
     if (!settings.config.knowledge) { memory.learn(); void settings.update({ knowledge: true }); }
     app.on("will-quit", () => { memory.flush(); conversation.flush(); });
     ledger.open(join(data, "usage.json"));
-    const api = createApi({ learned: new Learned(join(data, "learned.json")), skills: new Skills(join(data, "skills")), local, natural, hands: new Hands(shellForHands()), control: new Control(new Browser(join(data, "browser"), process.env.NOKTO_BROWSER_FLAGS?.split(" ")), stage), models: new Models(join(data, "models")), memory, conversation, settings, desktop });
+    const mastery = new Mastery(join(data, "mastery.json")), coach = new Coach({ order: stage.order, pid: process.pid, point, card: showCard });
+    guard = new Guard({
+      order: stage.order, pid: process.pid, look: lookAt, canSee: () => canSee(settings.config), ask: (prompt, images) => ask(settings.config, prompt, { images, maxTokens: 200, budgetMs: 20000 }),
+      warn: (warning) => { if (working) return; const fresh = !companion; showCompanion(); const tell = () => command(companion, "warn", JSON.stringify(warning)); if (fresh) companion?.webContents.once("did-finish-load", () => setTimeout(tell, 1200)); else tell(); },
+    });
+    const api = createApi({ coach, mastery, learned: new Learned(join(data, "learned.json")), skills: new Skills(join(data, "skills")), local, natural, hands: new Hands(shellForHands()), control: new Control(new Browser(join(data, "browser"), process.env.NOKTO_BROWSER_FLAGS?.split(" ")), stage, coach, mastery), models: new Models(join(data, "models")), memory, conversation, settings, desktop });
 
     protocol.handle("app", (request) => {
       const { host, pathname } = new URL(request.url);

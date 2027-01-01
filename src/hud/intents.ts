@@ -76,6 +76,15 @@ export function uiCommand(prompt: string): UiCommand | null {
   return null;
 }
 
+/** "Show me how to export a PDF in Word": they want to do it themselves, in the real program. Holograms, boards and plain questions are something else. */
+export function isGuideWish(prompt: string) {
+  const text = prompt.toLowerCase();
+  if (/\b(?:hologram|board|draw|sketch)\b/.test(text)) return false;
+  const learn = /\b(?:show|teach|guide|walk|coach|help) me\b.*\b(?:how|through|where|to)\b|\bhow (?:do|can|would|should) i\b|\bhow to\b|\blet me (?:practi[cs]e|try)\b|\bpractice\b/;
+  const there = /\b(?:on|in) (?:my|the|this) (?:screen|program|app|window|pc|computer)\b|\b(?:in|on|with|using) (?:my |the )?(?:microsoft |google |adobe |ms )?(?:word|excel|powerpoint|outlook|onenote|teams|blender|photoshop|premiere|after effects|illustrator|lightroom|davinci(?: resolve)?|capcut|obs|audacity|gimp|inkscape|krita|figma|canva|unity|unreal|godot|roblox studio|vs ?code|visual studio(?: code)?|cursor|github(?: desktop)?|git|terminal|powershell|notepad(?:\+\+)?|paint|explorer|file explorer|windows(?: 1[01])?|windows settings|task manager|chrome|edge|firefox|discord|steam|spotify|whatsapp|telegram|zoom|youtube(?: studio)?|tiktok|gmail|docs|sheets|slides|drive|notion|trello|autocad|fusion(?: 360)?|sketchup|solidworks|scratch|eclipse|intellij|pycharm|android studio|libreoffice|acrobat)\b/;
+  return learn.test(text) && there.test(text);
+}
+
 /** Something to do on this PC, as opposed to something to talk about, show or research. */
 export function isPcTask(prompt: string) {
   const text = prompt.toLowerCase();

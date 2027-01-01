@@ -11,10 +11,12 @@ An AI assistant for Windows with a living 3D body. It talks, researches, works o
 - **Talk or type:** by microphone, or with text, pictures and files
 - **Research:** answers with sources, charts and photos
 - **Holograms:** 3D models of almost anything, which you can turn, open and take apart
+- **Learn it in the real program:** NOKTO points at the buttons and you click. Each time he helps less, until you can do it alone. Then you can hand it over to him
 - **Board:** lessons that are drawn and explained step by step, with physics and 3D shapes to play with, and a map of what you have learned
 - **Work on your PC:** creates files, opens programs, and uses websites for you
 - **Memory:** a 3D field of what you asked before
-- **Vektra:** a second AI that agrees or argues with NOKTO
+- **Vektra:** a second AI that argues with NOKTO, and hides a mistake in math for you to find
+- **Guard:** warns you before mistakes, such as a command that deletes too much. Off until you turn it on
 - **Companion:** a small NOKTO that stays above your other programs
 
 ## Install
@@ -41,6 +43,7 @@ Optional: **Settings, AI** adds an AI that runs on your PC, and other services s
 - Memories, chats and settings stay on your PC, in `%APPDATA%\NOKTO`. API keys are encrypted.
 - Questions, voice recordings, attached files, and camera or screen pictures go to the AI service that answers. Free services may keep them and train on them. Searches go to public websites.
 - While NOKTO uses your PC or watches your screen, it sends pictures of the screen. Close anything private first.
+- The guard looks only at the programs that you choose. Commands are checked on your PC, and for other programs a picture of that window goes to the AI.
 - NOKTO asks before it deletes, replaces, sends or buys something. It can make mistakes, so keep an eye on it.
 
 ## Build it yourself

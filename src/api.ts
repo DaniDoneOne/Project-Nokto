@@ -1,9 +1,10 @@
 /** Calls to the desktop core (electron/api.ts). */
+import type { Card } from "../electron/coach";
 import { createStore } from "./hud/store";
 export type Settings = {
   geminiModel: string; baseUrl: string; model: string; hasGeminiKey: boolean; hasGroqKey: boolean; hasOpenrouterKey: boolean; hasApiKey: boolean; hasSketchfabToken: boolean;
   theme: string; body: string; colors: string; rivalBody: string; rivalColors: string; backdrop: string; still: boolean; power: string; slow: boolean; knowledge: boolean; speak: boolean; voice: string; rate: number; micId: string; wake: boolean;
-  companion: boolean; startAtLogin: boolean; hotkey: boolean; fullscreen: boolean; naturalReady: boolean; brain: "auto" | "local" | "gemini" | "other"; learner: string; rivalVoice: string; configured: boolean; version: string;
+  companion: boolean; startAtLogin: boolean; hotkey: boolean; fullscreen: boolean; naturalReady: boolean; brain: "auto" | "local" | "gemini" | "other"; learner: string; rivalVoice: string; guard: boolean; guardApps: string; guardMuted: string; configured: boolean; version: string;
 };
 export type ChatTurn = { role: "user" | "assistant"; content: string; at: number };
 export type MemoryNode = { id: string; label: string; kind: string; detail: string; confidence: number; relationship_count: number };
@@ -23,7 +24,7 @@ export type NaturalStatus = { state: "none" | "downloading" | "starting" | "read
 export type AiUsage = { id: "gemini" | "groq" | "openrouter"; name: string; ready: boolean; models: Array<{ name: string; tokens: number; calls: number; until: number }> };
 export type Skill = { name: string; description: string; text: string; source: string };
 export type UpdateStatus = { state: "idle" | "downloading" | "failed"; progress: number; error: string; current: string; latest: string; notes: string };
-export type Command = { type: "hidden" | "shown" | "talk" | "prompt" | "settings" | "conversation" | "memory" | "doing" | "confirm" | "stop" | "said" | "plan" | "recording" | "pointer"; text?: string };
+export type Command = { type: "hidden" | "shown" | "talk" | "prompt" | "settings" | "conversation" | "memory" | "doing" | "confirm" | "stop" | "said" | "plan" | "recording" | "pointer" | "coach" | "warn" | "point" | "mastery"; text?: string };
 
 declare global {
   interface Window { desktop: { onCommand: (listener: (command: Command) => void) => () => void } }
@@ -56,6 +57,10 @@ export const count = (value: number) => (value < 1000 ? String(value) : value < 
 
 /** The guide that NOKTO is writing while he watches the screen. */
 export const recording = createStore<{ title: string; steps: number; last: string } | null>(null);
+
+/** What he shows while he guides them through a program, and the last thing that the guard has seen. */
+export const coaching = createStore<Card | null>(null);
+export const warning = createStore<{ id: string; text: string } | null>(null);
 
 /** What NOKTO is doing on the PC right now, in a few words. */
 export const doing = createStore("");
